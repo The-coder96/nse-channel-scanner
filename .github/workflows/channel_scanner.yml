@@ -1,0 +1,73 @@
+name: Channel Watchlist Scanner (1H & 15m)
+
+on:
+  workflow_dispatch: # Manual trigger now; cron-job.org API trigger later
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watchlist-updater
+  cancel-in-progress: false
+
+jobs:
+  scan-channels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Install Playwright Chromium Browser
+        run: |
+          playwright install --with-deps chromium
+
+      - name: Run 1H & 15m Channel Scanner
+        env:
+          DISCORD_WATCHLIST_WEBHOOK: ${{ secrets.DISCORD_WATCHLIST_WEBHOOK }}
+          DISCORD_BUG_WEBHOOK: ${{ secrets.DISCORD_BUG_WEBHOOK }}
+          TV_USERNAME: ${{ secrets.TV_USERNAME }}
+          TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+        run: python scanner.py
+
+      - name: Commit Auto-Generated Watchlist & History
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -f watchlist.json ]; then git add watchlist.json; fi
+          if [ -f alert_history.json ]; then git add alert_history.json; fi
+          if git diff --staged --quiet; then
+            echo "No changes to watchlist or alert history. Skipping commit and push."
+          else
+            git commit -m "Scanner: Update 1H & 15m channel watchlist and alert history"
+            git pull --rebase origin main
+            git push
+          fi
+
+      - name: Notify Discord on Workflow Failure
+        if: failure()
+        env:
+          DISCORD_BUG_WEBHOOK: ${{ secrets.DISCORD_BUG_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ -z "$DISCORD_BUG_WEBHOOK" ]; then
+            echo "DISCORD_BUG_WEBHOOK not set. Skipping failure alert."
+            exit 0
+          fi
+          PAYLOAD=$(jq -n \
+            --arg wf "$WORKFLOW_NAME" \
+            --arg num "$RUN_NUMBER" \
+            --arg url "$RUN_URL" \
+            '{content: ("🚨 **GitHub Actions Failed: " + $wf + " (#" + $num + ")**\nA workflow step failed.\n🔗 **Inspect Log:** <" + $url + ">")}')
+          curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_BUG_WEBHOOK"
