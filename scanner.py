@@ -1,0 +1,965 @@
+"""
+NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER (1H & 15M)
+===========================================================
+1. Dynamically pulls the live NSE F&O stock universe from NSE archives (no hardcoded list).
+2. Scans all F&O equities on 1H (swing) and 15m (intraday) timeframes using yfinance batching.
+3. Enforces textbook horizontal channel geometry (alternating ping-pong touches, left/right
+   symmetry, flat parallel trendlines, body purity, volume dry-up) and scores candidates 0-100.
+4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
+   - Day 1 (New Channel): Logs into TradingView via Playwright and sends crisp native PNG chart.
+   - Day 2+ (Still Coiling): Compact text-only Channel Radar sorted by closest edge proximity.
+5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
+"""
+
+import csv
+import io
+import json
+import os
+import sys
+import time
+import traceback
+import warnings
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+import requests
+import yfinance as yf
+from playwright.sync_api import sync_playwright
+
+try:
+    import exchange_calendars as xcals
+except ImportError:
+    xcals = None
+
+try:
+    import holidays
+except ImportError:
+    holidays = None
+
+warnings.filterwarnings("ignore")
+IST = timezone(timedelta(hours=5, minutes=30), name="Asia/Kolkata")
+PROJECT_NAME = "NSE F&O Channel Scanner"
+
+# ==============================================================================
+# CONFIGURATION & EASY TOGGLES
+# ==============================================================================
+WATCHLIST_FILE = "watchlist.json"
+ALERT_HISTORY_FILE = "alert_history.json"
+
+ENABLE_HOLIDAY_INTERCEPTOR = True  # True: silent exit on weekends & NSE holidays | False: bypass for manual testing
+EXTRA_NSE_HOLIDAYS = set()         # Optional ad-hoc closures in "YYYY-MM-DD" format
+CLICKABLE_RADAR_LINKS = True       # True: ticker links directly to TradingView | False: plain text
+ALERT_RESET_DAYS = 14              # Fresh Day 1 chart if same channel coils >14 days; None for permanent text-only
+
+NSE_FNO_URLS = [
+    "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv",
+    "https://archives.nseindia.com/content/fo/fo_mktlots.csv",
+]
+NSE_NIFTY200_FALLBACK_URLS = [
+    "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv",
+    "https://archives.nseindia.com/content/indices/ind_nifty200list.csv",
+]
+INDEX_EXCLUSIONS = {
+    "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50",
+    "INDIAVIX", "NIFTYIT", "SENSEX", "BANKEX", "SYMBOL", "",
+}
+
+TF_CONFIG = {
+    "1h": {
+        "label": "1H Swing",
+        "period": "3mo",
+        "interval": "1h",
+        "windows": [25, 35, 50],
+        "min_height_pct": 2.0,
+        "max_height_pct": 7.5,
+        "max_drift_pct": 1.8,
+        "max_div_pct": 1.4,
+        "prior_move_ref": 5.0,
+        "tv_interval": "60",
+        "tv_range": "1M",
+        "max_results": 8,
+        "min_score": 70.0,
+    },
+    "15m": {
+        "label": "15m Intraday",
+        "period": "15d",
+        "interval": "15m",
+        "windows": [20, 30, 40],
+        "min_height_pct": 0.7,
+        "max_height_pct": 2.5,
+        "max_drift_pct": 0.7,
+        "max_div_pct": 0.6,
+        "prior_move_ref": 2.0,
+        "tv_interval": "15",
+        "tv_range": "5D",
+        "max_results": 8,
+        "min_score": 70.0,
+    },
+}
+
+# ==============================================================================
+# SECURE SECRETS (STORED ONLY IN GITHUB SECRETS)
+# ==============================================================================
+DISCORD_WATCHLIST_WEBHOOK = os.environ.get("DISCORD_WATCHLIST_WEBHOOK", "").strip()
+DISCORD_BUG_WEBHOOK = os.environ.get("DISCORD_BUG_WEBHOOK", "").strip()
+TV_USERNAME = os.environ.get("TV_USERNAME", "").strip()
+TV_PASSWORD = os.environ.get("TV_PASSWORD", "").strip()
+
+
+# ==============================================================================
+# 🚨 DISCORD UNIVERSAL ERROR REPORTER
+# ==============================================================================
+def send_error_to_discord(error_msg, context="Scanner"):
+    if not DISCORD_BUG_WEBHOOK:
+        print(f"[-] DISCORD_BUG_WEBHOOK not configured. Suppressing bug report for: {context}")
+        return
+
+    tag = f"🚨 [{PROJECT_NAME} Error - {context}]"
+    trace_text = str(error_msg).strip()
+    if len(trace_text) > 1650:
+        trace_text = trace_text[-1650:]
+
+    server_url = os.environ.get("GITHUB_SERVER_URL")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    log_line = (
+        f"\n🔗 **Inspect Log:** <{server_url}/{repo}/actions/runs/{run_id}>"
+        if (server_url and repo and run_id)
+        else ""
+    )
+
+    discord_message = f"{tag}\n```\n{trace_text}\n```{log_line}"
+    try:
+        requests.post(DISCORD_BUG_WEBHOOK, json={"content": discord_message}, timeout=10)
+    except Exception as e:
+        print(f"[-] Failed to push bug report to Discord: {e}")
+
+
+# ==============================================================================
+# 📅 INDIAN STOCK MARKET HOLIDAY INTERCEPTOR (XBOM)
+# ==============================================================================
+def get_indian_market_status(date_str):
+    date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+    if date_obj.weekday() >= 5:
+        return {"is_weekend": True, "is_open": False, "reason": "Weekend"}
+
+    if date_str in EXTRA_NSE_HOLIDAYS:
+        return {"is_weekend": False, "is_open": False, "reason": "a custom NSE holiday override"}
+
+    if xcals is None:
+        msg = "Missing dependency: 'exchange-calendars' is not installed. Skipping holiday check."
+        print(f"⚠️ {msg}")
+        send_error_to_discord(msg, context="Holiday Interceptor")
+        return {"is_weekend": False, "is_open": True, "reason": None}
+
+    try:
+        in_cal = xcals.get_calendar("XBOM")
+        in_open = bool(in_cal.is_session(date_str))
+    except Exception:
+        send_error_to_discord(traceback.format_exc(), context="Holiday Interceptor (XBOM)")
+        return {"is_weekend": False, "is_open": True, "reason": None}
+
+    in_reason = "an Indian market holiday"
+    if not in_open and holidays is not None:
+        try:
+            in_holidays = holidays.country_holidays("IN", subdiv="MH")
+            in_reason = in_holidays.get(date_obj) or "an Indian market holiday"
+        except Exception:
+            pass
+
+    return {"is_weekend": False, "is_open": in_open, "reason": in_reason}
+
+
+# ==============================================================================
+# 🌐 DYNAMIC LIVE NSE F&O STOCK HARVESTER
+# ==============================================================================
+def fetch_live_fno_symbols():
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/csv,text/plain,*/*",
+        "Referer": "https://www.nseindia.com/",
+    }
+
+    # Primary: Official NSE F&O Market Lots CSV
+    for url in NSE_FNO_URLS:
+        try:
+            print(f"[*] Fetching live NSE F&O stock list from {url}...")
+            res = requests.get(url, headers=headers, timeout=25)
+            if res.status_code != 200 or not res.text.strip():
+                continue
+
+            rows = list(csv.reader(io.StringIO(res.text)))
+            in_stocks_section = False
+            saw_divider = any(
+                "INDIVIDUAL SECURITIES" in ",".join(r).upper() for r in rows
+            )
+
+            symbols = []
+            seen = set()
+            for row in rows:
+                if len(row) < 2:
+                    continue
+                joined = ",".join(row).upper()
+                if "INDIVIDUAL SECURITIES" in joined:
+                    in_stocks_section = True
+                    continue
+                if saw_divider and not in_stocks_section:
+                    continue
+
+                sym = row[1].strip().upper()
+                if (
+                    not sym
+                    or sym in INDEX_EXCLUSIONS
+                    or " " in sym
+                    or sym.startswith("NIFTY")
+                ):
+                    continue
+                if sym not in seen:
+                    seen.add(sym)
+                    symbols.append(sym)
+
+            if len(symbols) >= 100:
+                print(f"✅ Harvested {len(symbols)} live NSE F&O stocks dynamically.")
+                return sorted(symbols)
+        except Exception as e:
+            print(f"⚠️ NSE F&O archive fetch failed ({url}): {e}")
+
+    # Automatic Safety Fallback: Live Nifty 200 CSV from NSE archives
+    for url in NSE_NIFTY200_FALLBACK_URLS:
+        try:
+            print(f"[*] Falling back to NSE Nifty 200 archive: {url}...")
+            df = pd.read_csv(url, storage_options={"User-Agent": headers["User-Agent"]})
+            if "Symbol" in df.columns:
+                symbols = sorted(
+                    {
+                        str(s).strip().upper()
+                        for s in df["Symbol"].dropna().tolist()
+                        if str(s).strip()
+                    }
+                )
+                if len(symbols) >= 100:
+                    warn = (
+                        f"NSE F&O lot-size CSV unreachable; fell back to live Nifty 200 "
+                        f"({len(symbols)} stocks) from {url}."
+                    )
+                    print(f"⚠️ {warn}")
+                    send_error_to_discord(warn, context="Dynamic F&O Fallback")
+                    return symbols
+        except Exception as e:
+            print(f"⚠️ Nifty 200 fallback failed ({url}): {e}")
+
+    err = "Critical error: Could not harvest live NSE F&O or Nifty 200 ticker list from NSE archives."
+    print(f"❌ {err}")
+    send_error_to_discord(err, context="Dynamic F&O Harvester")
+    sys.exit(1)
+
+
+def to_tv_symbol(nse_symbol):
+    return f"NSE:{nse_symbol.replace('&', '_').replace('-', '_')}"
+
+
+def to_yf_symbol(nse_symbol):
+    return f"{nse_symbol}.NS"
+
+
+# ==============================================================================
+# AUTO-CREATED STATE FILES (watchlist.json & alert_history.json)
+# ==============================================================================
+def load_alert_history():
+    if not os.path.exists(ALERT_HISTORY_FILE):
+        return {}
+    try:
+        with open(ALERT_HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        send_error_to_discord(traceback.format_exc(), context="Reading alert_history.json")
+        return {}
+
+
+def save_alert_history(history):
+    try:
+        with open(ALERT_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=4)
+        print(f"[+] Saved {len(history)} tracked channel record(s) to {ALERT_HISTORY_FILE}.")
+    except Exception:
+        send_error_to_discord(traceback.format_exc(), context="Saving alert_history.json")
+
+
+def save_watchlist(qualified_items):
+    watchlist = []
+    for q in qualified_items:
+        watchlist.append({
+            "key": q["key"],
+            "symbol": q["symbol"],
+            "tv_symbol": q["tv_symbol"],
+            "yf_symbol": q["yf_symbol"],
+            "timeframe": q["timeframe"],
+            "tv_interval": TF_CONFIG[q["timeframe"]]["tv_interval"],
+            "resistance": q["resistance"],
+            "support": q["support"],
+            "current_price": q["current_price"],
+            "height_pct": q["height_pct"],
+            "bars": q["bars"],
+            "touches": q["touches"],
+            "score": q["score"],
+            "avg_vol": q["avg_vol"],
+            "dist_res_pct": q["dist_res_pct"],
+            "dist_sup_pct": q["dist_sup_pct"],
+            "nearest_edge_pct": q["nearest_edge_pct"],
+            "nearest_edge": q["nearest_edge"],
+        })
+
+    with open(WATCHLIST_FILE, "w", encoding="utf-8") as f:
+        json.dump(watchlist, f, indent=4)
+    print(f"[+] Saved {len(watchlist)} active channel setup(s) to {WATCHLIST_FILE} for watchdog.")
+    return watchlist
+
+
+# ==============================================================================
+# BATCH YFINANCE DOWNLOADER & TEXTBOOK CHANNEL SCORING ENGINE (0-100)
+# ==============================================================================
+def normalize_ohlcv(df, tf, ist_now):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if not all(col in df.columns for col in needed):
+        return pd.DataFrame()
+
+    df = df[needed].dropna()
+    if df.empty:
+        return pd.DataFrame()
+
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC").tz_convert(IST)
+    else:
+        df.index = df.index.tz_convert(IST)
+
+    # Drop live forming candle if scanner is triggered manually during market hours
+    if len(df) > 1 and df.index[-1].date() == ist_now.date():
+        bar_mins = 60 if tf == "1h" else 15
+        if (ist_now - df.index[-1]).total_seconds() < bar_mins * 60:
+            df = df.iloc[:-1]
+
+    return df
+
+
+def download_batch_ohlcv(symbols, tf, ist_now, chunk_size=50):
+    cfg = TF_CONFIG[tf]
+    data_map = {}
+
+    for i in range(0, len(symbols), chunk_size):
+        chunk = symbols[i : i + chunk_size]
+        yf_tickers = [to_yf_symbol(s) for s in chunk]
+        try:
+            raw = yf.download(
+                tickers=yf_tickers,
+                period=cfg["period"],
+                interval=cfg["interval"],
+                group_by="ticker",
+                auto_adjust=False,
+                progress=False,
+                threads=True,
+            )
+            if raw is None or raw.empty:
+                continue
+
+            if len(chunk) == 1:
+                df = normalize_ohlcv(raw, tf, ist_now)
+                if not df.empty:
+                    data_map[chunk[0]] = df
+            else:
+                top_cols = set(raw.columns.get_level_values(0))
+                for sym, yf_sym in zip(chunk, yf_tickers):
+                    if yf_sym in top_cols:
+                        sub_df = normalize_ohlcv(raw[yf_sym].copy(), tf, ist_now)
+                        if not sub_df.empty:
+                            data_map[sym] = sub_df
+        except Exception as e:
+            print(f"⚠️ Batch download warning ({tf}, chunk {i}): {e}")
+        time.sleep(0.4)
+
+    return data_map
+
+
+def clean_volume_series(df, tf):
+    vols = df["Volume"].copy()
+    # Exclude NSE 15:15–15:30 15-min stub candle from 1H volume averages
+    if tf == "1h":
+        stub_mask = (df.index.hour == 15) & (df.index.minute == 15)
+        vols = vols[~stub_mask]
+    return vols[vols > 0]
+
+
+def score_channel_window(full_df, win_len, tf):
+    cfg = TF_CONFIG[tf]
+    if len(full_df) < win_len + 25:
+        return None
+
+    win = full_df.iloc[-win_len:].reset_index(drop=True)
+    prior = full_df.iloc[-(win_len + 25) : -win_len]
+
+    highs = win["High"].values
+    lows = win["Low"].values
+    opens = win["Open"].values
+    closes = win["Close"].values
+
+    # Body/percentile-anchored ceiling & floor (ignores single-bar freak wicks)
+    res = float(np.percentile(highs, 95))
+    sup = float(np.percentile(lows, 5))
+    if sup <= 0 or res <= sup:
+        return None
+
+    height_pct = ((res - sup) / sup) * 100.0
+    if not (cfg["min_height_pct"] <= height_pct <= cfg["max_height_pct"]):
+        return None
+
+    # Price must still be inside the consolidation box (not already broken out)
+    last_close = float(closes[-1])
+    if last_close > res * 1.002 or last_close < sup * 0.998:
+        return None
+
+    # Box purity: >= 85% of candle bodies contained inside the channel
+    box_h = res - sup
+    body_buf = box_h * 0.12
+    in_box = (
+        (np.maximum(opens, closes) <= res + body_buf)
+        & (np.minimum(opens, closes) >= sup - body_buf)
+    )
+    purity = float(np.mean(in_box))
+    if purity < 0.85:
+        return None
+
+    # Swing pivot detection near Resistance and Support zones
+    zone_tol = box_h * 0.24
+    k = 2
+    raw_touches = []
+    for i in range(k, win_len - k):
+        if highs[i] == np.max(highs[i - k : i + k + 1]) and highs[i] >= res - zone_tol:
+            raw_touches.append(("R", i, float(highs[i])))
+        if lows[i] == np.min(lows[i - k : i + k + 1]) and lows[i] <= sup + zone_tol:
+            raw_touches.append(("S", i, float(lows[i])))
+
+    if len(raw_touches) < 4:
+        return None
+
+    # Collapse consecutive same-side hits into alternating ping-pong bounces
+    alt = []
+    for side, idx, price in raw_touches:
+        if not alt:
+            alt.append((side, idx, price))
+        elif alt[-1][0] == side:
+            prev_side, prev_idx, prev_price = alt[-1]
+            if (side == "R" and price > prev_price) or (side == "S" and price < prev_price):
+                alt[-1] = (side, idx, price)
+        else:
+            alt.append((side, idx, price))
+
+    if len(alt) < 4:
+        return None
+
+    r_pts = [(idx, p) for s, idx, p in alt if s == "R"]
+    s_pts = [(idx, p) for s, idx, p in alt if s == "S"]
+    if len(r_pts) < 2 or len(s_pts) < 2:
+        return None
+
+    # Left-half vs Right-half symmetry (eliminates L-shapes and late blow-off spikes)
+    mid = win_len / 2.0
+    left_sides = {s for s, idx, _ in alt if idx < mid}
+    right_sides = {s for s, idx, _ in alt if idx >= mid}
+    if not ({"R", "S"}.issubset(left_sides) and {"R", "S"}.issubset(right_sides)):
+        return None
+
+    # Parallel & flat trendlines (eliminates triangles, wedges, and sloping channels)
+    r_slope = np.polyfit([x for x, _ in r_pts], [y for _, y in r_pts], 1)[0]
+    s_slope = np.polyfit([x for x, _ in s_pts], [y for _, y in s_pts], 1)[0]
+    r_drift_pct = (r_slope * win_len) / res * 100.0
+    s_drift_pct = (s_slope * win_len) / sup * 100.0
+
+    if abs(r_drift_pct) > cfg["max_drift_pct"] or abs(s_drift_pct) > cfg["max_drift_pct"]:
+        return None
+    if abs(r_drift_pct - s_drift_pct) > cfg["max_div_pct"]:
+        return None
+
+    # --- 100-Point Textbook Quality Score ---
+    # 1. Ping-Pong Symmetry (30 pts)
+    touch_score = min(30.0, 18.0 + (len(alt) - 4) * 4.0)
+
+    # 2. Parallel Flatness (25 pts)
+    avg_drift = (abs(r_drift_pct) + abs(s_drift_pct)) / 2.0
+    flat_score = max(0.0, 25.0 * (1.0 - avg_drift / cfg["max_drift_pct"]))
+
+    # 3. Box Purity (20 pts)
+    purity_score = max(0.0, min(20.0, ((purity - 0.85) / 0.15) * 20.0))
+
+    # 4. Volume Dry-Up (15 pts)
+    box_vols = clean_volume_series(full_df.iloc[-win_len:], tf)
+    prior_vols = clean_volume_series(prior, tf)
+    avg_box_vol = float(box_vols.mean()) if len(box_vols) > 0 else 1.0
+    avg_prior_vol = float(prior_vols.mean()) if len(prior_vols) > 0 else avg_box_vol
+    vol_ratio = avg_box_vol / avg_prior_vol if avg_prior_vol > 0 else 1.0
+    vol_score = max(0.0, min(15.0, ((1.10 - vol_ratio) / 0.45) * 15.0))
+
+    # 5. Prior Trend Context (10 pts)
+    prior_start = float(prior["Close"].iloc[0])
+    prior_end = float(prior["Close"].iloc[-1])
+    prior_move_pct = (abs(prior_end - prior_start) / prior_start * 100.0) if prior_start > 0 else 0.0
+    trend_score = min(10.0, (prior_move_pct / cfg["prior_move_ref"]) * 10.0)
+
+    total_score = round(touch_score + flat_score + purity_score + vol_score + trend_score, 1)
+    if total_score < cfg["min_score"]:
+        return None
+
+    dist_res_pct = round(max(0.0, ((res - last_close) / last_close) * 100.0), 2)
+    dist_sup_pct = round(max(0.0, ((last_close - sup) / last_close) * 100.0), 2)
+    nearest_edge = "Resistance" if dist_res_pct <= dist_sup_pct else "Support"
+    nearest_edge_pct = min(dist_res_pct, dist_sup_pct)
+
+    return {
+        "timeframe": tf,
+        "resistance": round(res, 2),
+        "support": round(sup, 2),
+        "current_price": round(last_close, 2),
+        "height_pct": round(height_pct, 2),
+        "bars": win_len,
+        "touches": len(alt),
+        "score": total_score,
+        "avg_vol": round(avg_box_vol, 2),
+        "dist_res_pct": dist_res_pct,
+        "dist_sup_pct": dist_sup_pct,
+        "nearest_edge": nearest_edge,
+        "nearest_edge_pct": nearest_edge_pct,
+    }
+
+
+def detect_best_channel(df, tf):
+    best = None
+    for w in TF_CONFIG[tf]["windows"]:
+        res = score_channel_window(df, w, tf)
+        if res and (best is None or res["score"] > best["score"]):
+            best = res
+    return best
+
+
+# ==============================================================================
+# PLAYWRIGHT VISUAL ENGINE (USER'S VERIFIED LOGIN + 3-TIER NATIVE CAPTURE)
+# ==============================================================================
+def automate_tv_login(page):
+    if not TV_USERNAME or not TV_PASSWORD:
+        print("[*] TV_USERNAME/TV_PASSWORD not set. Continuing without login.")
+        return
+
+    print("🔑 Attempting live TradingView login via human-emulation...")
+    try:
+        page.goto("https://www.tradingview.com/", timeout=60000)
+        page.wait_for_timeout(4000)
+
+        page.locator(".tv-header__user-menu-button--anonymous").click(timeout=10000)
+        page.wait_for_timeout(1500)
+
+        page.locator('button[data-name="header-user-menu-sign-in"]').click(timeout=10000)
+        page.wait_for_timeout(3000)
+
+        try:
+            page.locator('span:has-text("Email")').first.click(timeout=5000)
+            page.wait_for_timeout(2000)
+        except Exception:
+            pass
+
+        user_input = page.locator('input[name="id_username"]')
+        user_input.click()
+        page.wait_for_timeout(400)
+        user_input.press_sequentially(TV_USERNAME, delay=120)
+        page.wait_for_timeout(800)
+
+        pass_input = page.locator('input[name="id_password"]')
+        pass_input.click()
+        page.wait_for_timeout(400)
+        pass_input.press_sequentially(TV_PASSWORD, delay=120)
+        page.wait_for_timeout(1000)
+
+        pass_input.press("Enter")
+        page.wait_for_timeout(12000)
+        print("✅ Login sequence completed.")
+    except Exception as e:
+        error_details = traceback.format_exc()
+        print(f"⚠️ Login sequence failed: {e}")
+        send_error_to_discord(error_details, context="Scanner TV Login")
+
+
+def capture_channel_chart(page, tv_symbol, tf):
+    cfg = TF_CONFIG[tf]
+    tv_interval = cfg["tv_interval"]
+    tv_range = cfg["tv_range"]
+
+    print(f"📸 Generating {tf.upper()} chart snapshot for {tv_symbol}...")
+    formatted_symbol = tv_symbol.replace(":", "%3A")
+    url = f"https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}&theme=light"
+    screenshot_path = f"{tv_symbol.replace(':', '_')}_{tf}.png"
+
+    page.goto(url, timeout=60000)
+    page.wait_for_timeout(6000)
+
+    for selector in [
+        'button[aria-label="Close dialog"]',
+        'button:has-text("Accept all")',
+        'button[aria-label="Close"]',
+    ]:
+        try:
+            page.locator(selector).click(timeout=1500)
+        except Exception:
+            pass
+
+    try:
+        page.get_by_text(tv_range, exact=True).click(timeout=3000)
+        page.wait_for_timeout(1500)
+        page.keyboard.type(tv_interval, delay=100)
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(2500)
+        for _ in range(2):
+            page.keyboard.press("Control+ArrowDown")
+            page.wait_for_timeout(200)
+        for _ in range(3):
+            page.keyboard.press("ArrowLeft")
+            page.wait_for_timeout(100)
+    except Exception:
+        for _ in range(3):
+            page.keyboard.press("Control+ArrowDown")
+            page.wait_for_timeout(150)
+
+    page.mouse.click(720, 405)
+    page.wait_for_timeout(1000)
+    native_success = False
+
+    # Tier 1: Native Ctrl+Alt+S snapshot download
+    try:
+        with page.expect_download(timeout=6000) as download_info:
+            page.keyboard.down("Control")
+            page.keyboard.down("Alt")
+            page.keyboard.press("s")
+            page.keyboard.up("Alt")
+            page.keyboard.up("Control")
+        download_info.value.save_as(screenshot_path)
+        native_success = True
+    except Exception:
+        pass
+
+    # Tier 2: Header Camera icon fallback
+    if not native_success:
+        try:
+            camera_btn = page.locator(
+                'button[id="header-toolbar-screenshot"], [data-name="header-toolbar-screenshot"]'
+            ).first
+            camera_btn.click(timeout=5000)
+            page.wait_for_selector('[data-name="save-chart-image"]', state="visible", timeout=3000)
+            with page.expect_download(timeout=6000) as download_info:
+                page.locator('[data-name="save-chart-image"]').click()
+            download_info.value.save_as(screenshot_path)
+            native_success = True
+        except Exception:
+            pass
+
+    # Tier 3: Clean DOM toolbar-hide fallback
+    if not native_success:
+        try:
+            page.evaluate("""
+                const leftBar = document.querySelector('[class*="layout__area--left"]'); if (leftBar) leftBar.style.display = 'none';
+                const topBar = document.querySelector('[class*="layout__area--top"]'); if (topBar) topBar.style.display = 'none';
+                const rightBar = document.querySelector('[class*="layout__area--right"]'); if (rightBar) rightBar.style.display = 'none';
+                const bottomWidget = document.querySelector('[data-name="bottom-widget-bar"]'); if (bottomWidget) bottomWidget.style.display = 'none';
+            """)
+            page.wait_for_timeout(800)
+        except Exception:
+            pass
+        page.screenshot(path=screenshot_path)
+
+    return screenshot_path
+
+
+# ==============================================================================
+# DISCORD DELIVERY (DAY 1 FULL CHARTS + DAY 2+ COMPACT RADAR)
+# ==============================================================================
+def send_day1_chart_to_discord(q, image_path):
+    if not DISCORD_WATCHLIST_WEBHOOK:
+        if image_path and os.path.exists(image_path):
+            os.remove(image_path)
+        return False
+
+    tf = q["timeframe"]
+    tv_interval = TF_CONFIG[tf]["tv_interval"]
+    formatted_symbol = q["tv_symbol"].replace(":", "%3A")
+    tv_link = f"<https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}>"
+
+    content = (
+        f"📦 **NEW HORIZONTAL CHANNEL [{tf.upper()}]: {q['symbol']}** | Score: **{q['score']}/100**\n\n"
+        f"**LEVELS & GEOMETRY**\n"
+        f"• Last Close: ₹{q['current_price']:,.2f}\n"
+        f"• Resistance Zone: ₹{q['resistance']:,.2f} ({q['dist_res_pct']:.2f}% away)\n"
+        f"• Support Zone: ₹{q['support']:,.2f} ({q['dist_sup_pct']:.2f}% away)\n"
+        f"• Box Height: {q['height_pct']:.2f}% | Length: {q['bars']} bars | Alternating Touches: {q['touches']}\n\n"
+        f"**CHART**\n*Attached: {TF_CONFIG[tf]['label']} ({tf.upper()}) TradingView snapshot.*\n\n"
+        f"📊 **Interactive Chart:** {tv_link}"
+    )
+
+    sent_ok = False
+    try:
+        if image_path and os.path.exists(image_path):
+            with open(image_path, "rb") as f:
+                files = {"file": (os.path.basename(image_path), f, "image/png")}
+                res = requests.post(
+                    DISCORD_WATCHLIST_WEBHOOK,
+                    data={"content": content},
+                    files=files,
+                    timeout=25,
+                )
+        else:
+            res = requests.post(DISCORD_WATCHLIST_WEBHOOK, json={"content": content}, timeout=15)
+
+        if res.status_code in [200, 204]:
+            sent_ok = True
+            print(f"[+] Sent Day 1 {tf.upper()} chart alert for {q['symbol']}")
+        else:
+            send_error_to_discord(
+                f"Watchlist webhook returned {res.status_code} for {q['symbol']}: {res.text}",
+                context="Discord Day 1 Delivery",
+            )
+    except Exception as e:
+        send_error_to_discord(
+            f"Failed to post Day 1 chart for {q['symbol']}: {e}",
+            context="Discord Day 1 Delivery",
+        )
+    finally:
+        if image_path and os.path.exists(image_path):
+            os.remove(image_path)
+
+    return sent_ok
+
+
+def send_daily_radar_to_discord(radar_items, tf):
+    if not radar_items or not DISCORD_WATCHLIST_WEBHOOK:
+        return
+
+    sorted_items = sorted(radar_items, key=lambda x: x["nearest_edge_pct"])
+    tv_interval = TF_CONFIG[tf]["tv_interval"]
+    header = f"📋 **ACTIVE CHANNEL RADAR — {tf.upper()} ({len(sorted_items)} Armed)**\n"
+
+    lines = []
+    for idx, q in enumerate(sorted_items, start=1):
+        formatted_symbol = q["tv_symbol"].replace(":", "%3A")
+        tv_url = f"https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}"
+        name_str = f"**[{q['symbol']}](<{tv_url}>)**" if CLICKABLE_RADAR_LINKS else f"**{q['symbol']}**"
+        tag = "*(Re-entered)*" if q.get("is_reentry") else f"Day {q.get('days_in_zone', 2)}"
+        lines.append(
+            f"{idx}. {name_str} (Score {q['score']}) — ₹{q['current_price']:,.2f} | "
+            f"**{q['nearest_edge_pct']:.2f}% from {q['nearest_edge']}** | "
+            f"Box: ₹{q['support']:,.2f}–₹{q['resistance']:,.2f} ({q['height_pct']:.1f}%) | {tag}"
+        )
+
+    chunks = []
+    current_msg = header
+    for line in lines:
+        if len(current_msg) + len(line) + 1 > 1900:
+            chunks.append(current_msg.rstrip())
+            current_msg = line + "\n"
+        else:
+            current_msg += line + "\n"
+    if current_msg.strip():
+        chunks.append(current_msg.rstrip())
+
+    for msg in chunks:
+        try:
+            res = requests.post(DISCORD_WATCHLIST_WEBHOOK, json={"content": msg}, timeout=15)
+            if res.status_code not in [200, 204]:
+                send_error_to_discord(
+                    f"Radar webhook returned {res.status_code}: {res.text}",
+                    context=f"Channel Radar ({tf.upper()})",
+                )
+        except Exception as e:
+            send_error_to_discord(f"Failed to post Channel Radar ({tf.upper()}): {e}", context="Channel Radar")
+
+
+# ==============================================================================
+# MAIN PIPELINE
+# ==============================================================================
+def run_scan():
+    ist_now = datetime.now(tz=IST)
+    today_date = ist_now.date()
+    today_str = today_date.strftime("%Y-%m-%d")
+
+    symbols = fetch_live_fno_symbols()
+    history = load_alert_history()
+    all_qualified = []
+
+    for tf in ["1h", "15m"]:
+        cfg = TF_CONFIG[tf]
+        print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(symbols)} F&O stocks...")
+        ohlcv_map = download_batch_ohlcv(symbols, tf, ist_now)
+        print(f"[Pass {tf.upper()}] Scoring {len(ohlcv_map)} valid datasets...")
+
+        candidates = []
+        for sym, df in ohlcv_map.items():
+            try:
+                res = detect_best_channel(df, tf)
+                if res:
+                    tv_sym = to_tv_symbol(sym)
+                    res["symbol"] = sym
+                    res["tv_symbol"] = tv_sym
+                    res["yf_symbol"] = to_yf_symbol(sym)
+                    res["key"] = f"{tv_sym}|{tf}"
+                    candidates.append(res)
+            except Exception as e:
+                print(f"[-] Scoring error for {sym} ({tf}): {e}")
+
+        candidates.sort(key=lambda x: x["score"], reverse=True)
+        top_list = candidates[: cfg["max_results"]]
+        print(f"[Pass {tf.upper()}] Shortlisted {len(top_list)} textbook channel(s) (Score >= {cfg['min_score']}).")
+        all_qualified.extend(top_list)
+
+    qualified_keys = set()
+    new_full_alerts = []
+    radar_by_tf = {"1h": [], "15m": []}
+
+    for q in all_qualified:
+        key = q["key"]
+        qualified_keys.add(key)
+        record = history.get(key)
+
+        needs_full_chart = True
+        if record and record.get("first_alert_date"):
+            try:
+                first_dt = datetime.strptime(record["first_alert_date"], "%Y-%m-%d").date()
+                days_since = (today_date - first_dt).days
+                if ALERT_RESET_DAYS is None or days_since < ALERT_RESET_DAYS:
+                    needs_full_chart = False
+            except Exception:
+                needs_full_chart = True
+
+        if needs_full_chart:
+            new_full_alerts.append(q)
+        else:
+            was_active = record.get("active", False)
+            last_seen = record.get("last_seen_date", "")
+            if not was_active:
+                days_in_zone = 1
+                is_reentry = True
+            elif last_seen == today_str:
+                days_in_zone = int(record.get("days_in_zone", 1))
+                is_reentry = bool(record.get("reentered_today", False))
+            else:
+                days_in_zone = int(record.get("days_in_zone", 1)) + 1
+                is_reentry = False
+
+            record.update({
+                "symbol": q["symbol"],
+                "timeframe": q["timeframe"],
+                "last_seen_date": today_str,
+                "days_in_zone": days_in_zone,
+                "active": True,
+                "reentered_today": is_reentry,
+                "resistance": q["resistance"],
+                "support": q["support"],
+            })
+            history[key] = record
+
+            q["days_in_zone"] = days_in_zone
+            q["is_reentry"] = is_reentry
+            radar_by_tf[q["timeframe"]].append(q)
+
+    # Expire inactive channels from history
+    expired_keys = []
+    for key, record in history.items():
+        if key not in qualified_keys:
+            record["active"] = False
+            record["reentered_today"] = False
+            if ALERT_RESET_DAYS is not None and record.get("first_alert_date"):
+                try:
+                    first_dt = datetime.strptime(record["first_alert_date"], "%Y-%m-%d").date()
+                    if (today_date - first_dt).days >= ALERT_RESET_DAYS:
+                        expired_keys.append(key)
+                except Exception:
+                    pass
+    for key in expired_keys:
+        del history[key]
+
+    # Launch Playwright ONLY if there are new Day 1 channel charts to capture
+    if new_full_alerts:
+        print(f"\n[!] Initializing Visual Engine for {len(new_full_alerts)} Day 1 channel chart(s)...")
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            context = browser.new_context(
+                viewport={"width": 1440, "height": 810},
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                ),
+                accept_downloads=True,
+            )
+            page = context.new_page()
+            automate_tv_login(page)
+
+            for q in new_full_alerts:
+                try:
+                    img_path = capture_channel_chart(page, q["tv_symbol"], q["timeframe"])
+                    sent_ok = send_day1_chart_to_discord(q, img_path)
+                    if sent_ok:
+                        history[q["key"]] = {
+                            "symbol": q["symbol"],
+                            "timeframe": q["timeframe"],
+                            "first_alert_date": today_str,
+                            "last_seen_date": today_str,
+                            "days_in_zone": 1,
+                            "active": True,
+                            "reentered_today": False,
+                            "resistance": q["resistance"],
+                            "support": q["support"],
+                        }
+                except Exception as e:
+                    print(f"[-] Chart capture failed for {q['symbol']} ({q['timeframe']}): {e}")
+                    send_error_to_discord(
+                        traceback.format_exc(),
+                        context=f"Channel Chart Snapshot ({q['symbol']} {q['timeframe']})",
+                    )
+
+            browser.close()
+    else:
+        print("\n[*] No Day 1 chart alerts needed. Skipping Playwright visual engine.")
+
+    for tf in ["1h", "15m"]:
+        if radar_by_tf[tf]:
+            send_daily_radar_to_discord(radar_by_tf[tf], tf)
+
+    if not all_qualified:
+        print("\n0 channels met textbook criteria today. Silent exit (no Discord post).")
+
+    save_watchlist(all_qualified)
+    save_alert_history(history)
+
+
+if __name__ == "__main__":
+    try:
+        if ENABLE_HOLIDAY_INTERCEPTOR:
+            today_str = datetime.now(tz=IST).strftime("%Y-%m-%d")
+            status = get_indian_market_status(today_str)
+            if status["is_weekend"] or not status["is_open"]:
+                reason = "a weekend" if status["is_weekend"] else f"an Indian market holiday ({status['reason']})"
+                print(f"Today ({today_str}) is {reason}. Exiting silently.")
+                sys.exit(0)
+
+        run_scan()
+    except SystemExit:
+        raise
+    except Exception:
+        crit_err = traceback.format_exc()
+        print("CRITICAL SCANNER CRASH:\n", crit_err)
+        send_error_to_discord(crit_err, context="Main Scanner Execution")
+        sys.exit(1)
