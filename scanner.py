@@ -1,13 +1,17 @@
 """
-NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER (1H & 15M)
-===========================================================
-1. Dynamically pulls the live NSE F&O stock universe from NSE archives (no hardcoded list).
+NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V2 STRICT TEXTBOOK EDITION (1H & 15M)
+========================================================================================
+1. Dynamically pulls the live NSE F&O stock universe from NSE archives.
 2. Scans all F&O equities on 1H (swing) and 15m (intraday) timeframes using yfinance batching.
-3. Enforces textbook horizontal channel geometry (alternating ping-pong touches, left/right
-   symmetry, flat parallel trendlines, body purity, volume dry-up) and scores candidates 0-100.
+3. Enforces strict textbook horizontal rectangle geometry:
+   - Structural duration (45-120 bars on 1H, 35-95 bars on 15m)
+   - Hard outlier/spike cap (no hidden blow-off spikes outside box edges)
+   - Slope flatness measured strictly relative to box height (kills wedges & drifting flags)
+   - True multi-bar alternating swings (k=4 pivots, >=5-bar swing spacing, tight 15% touch zones)
+   - Full span coverage + >=94% candle body purity + close range utilization
 4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
-   - Day 1 (New Channel): Logs into TradingView via Playwright and sends crisp native PNG chart.
-   - Day 2+ (Still Coiling): Compact text-only Channel Radar sorted by closest edge proximity.
+   - Day 1: Logs into TradingView via Playwright and sends properly framed native PNG chart.
+   - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
 5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
 """
 
@@ -68,33 +72,33 @@ INDEX_EXCLUSIONS = {
 TF_CONFIG = {
     "1h": {
         "label": "1H Swing",
-        "period": "3mo",
+        "period": "6mo",
         "interval": "1h",
-        "windows": [25, 35, 50],
-        "min_height_pct": 2.0,
-        "max_height_pct": 7.5,
-        "max_drift_pct": 1.8,
-        "max_div_pct": 1.4,
-        "prior_move_ref": 5.0,
+        "windows": [45, 65, 90, 120],
+        "min_height_pct": 2.5,
+        "max_height_pct": 9.5,
+        "pivot_k": 4,
+        "min_swing_bars": 5,
+        "prior_move_ref": 6.0,
         "tv_interval": "60",
         "tv_range": "1M",
         "max_results": 8,
-        "min_score": 70.0,
+        "min_score": 72.0,
     },
     "15m": {
         "label": "15m Intraday",
-        "period": "15d",
+        "period": "20d",
         "interval": "15m",
-        "windows": [20, 30, 40],
-        "min_height_pct": 0.7,
-        "max_height_pct": 2.5,
-        "max_drift_pct": 0.7,
-        "max_div_pct": 0.6,
-        "prior_move_ref": 2.0,
+        "windows": [35, 50, 70, 95],
+        "min_height_pct": 1.0,
+        "max_height_pct": 3.5,
+        "pivot_k": 3,
+        "min_swing_bars": 4,
+        "prior_move_ref": 2.5,
         "tv_interval": "15",
         "tv_range": "5D",
         "max_results": 8,
-        "min_score": 70.0,
+        "min_score": 72.0,
     },
 }
 
@@ -184,7 +188,6 @@ def fetch_live_fno_symbols():
         "Referer": "https://www.nseindia.com/",
     }
 
-    # Primary: Official NSE F&O Market Lots CSV
     for url in NSE_FNO_URLS:
         try:
             print(f"[*] Fetching live NSE F&O stock list from {url}...")
@@ -194,9 +197,7 @@ def fetch_live_fno_symbols():
 
             rows = list(csv.reader(io.StringIO(res.text)))
             in_stocks_section = False
-            saw_divider = any(
-                "INDIVIDUAL SECURITIES" in ",".join(r).upper() for r in rows
-            )
+            saw_divider = any("INDIVIDUAL SECURITIES" in ",".join(r).upper() for r in rows)
 
             symbols = []
             seen = set()
@@ -211,12 +212,7 @@ def fetch_live_fno_symbols():
                     continue
 
                 sym = row[1].strip().upper()
-                if (
-                    not sym
-                    or sym in INDEX_EXCLUSIONS
-                    or " " in sym
-                    or sym.startswith("NIFTY")
-                ):
+                if not sym or sym in INDEX_EXCLUSIONS or " " in sym or sym.startswith("NIFTY"):
                     continue
                 if sym not in seen:
                     seen.add(sym)
@@ -228,18 +224,13 @@ def fetch_live_fno_symbols():
         except Exception as e:
             print(f"⚠️ NSE F&O archive fetch failed ({url}): {e}")
 
-    # Automatic Safety Fallback: Live Nifty 200 CSV from NSE archives
     for url in NSE_NIFTY200_FALLBACK_URLS:
         try:
             print(f"[*] Falling back to NSE Nifty 200 archive: {url}...")
             df = pd.read_csv(url, storage_options={"User-Agent": headers["User-Agent"]})
             if "Symbol" in df.columns:
                 symbols = sorted(
-                    {
-                        str(s).strip().upper()
-                        for s in df["Symbol"].dropna().tolist()
-                        if str(s).strip()
-                    }
+                    {str(s).strip().upper() for s in df["Symbol"].dropna().tolist() if str(s).strip()}
                 )
                 if len(symbols) >= 100:
                     warn = (
@@ -321,7 +312,7 @@ def save_watchlist(qualified_items):
 
 
 # ==============================================================================
-# BATCH YFINANCE DOWNLOADER & TEXTBOOK CHANNEL SCORING ENGINE (0-100)
+# BATCH YFINANCE DOWNLOADER & V2 STRICT TEXTBOOK SCORING ENGINE (0-100)
 # ==============================================================================
 def normalize_ohlcv(df, tf, ist_now):
     if df is None or df.empty:
@@ -342,7 +333,6 @@ def normalize_ohlcv(df, tf, ist_now):
     else:
         df.index = df.index.tz_convert(IST)
 
-    # Drop live forming candle if scanner is triggered manually during market hours
     if len(df) > 1 and df.index[-1].date() == ist_now.date():
         bar_mins = 60 if tf == "1h" else 15
         if (ist_now - df.index[-1]).total_seconds() < bar_mins * 60:
@@ -391,7 +381,6 @@ def download_batch_ohlcv(symbols, tf, ist_now, chunk_size=50):
 
 def clean_volume_series(df, tf):
     vols = df["Volume"].copy()
-    # Exclude NSE 15:15–15:30 15-min stub candle from 1H volume averages
     if tf == "1h":
         stub_mask = (df.index.hour == 15) & (df.index.minute == 15)
         vols = vols[~stub_mask]
@@ -400,57 +389,77 @@ def clean_volume_series(df, tf):
 
 def score_channel_window(full_df, win_len, tf):
     cfg = TF_CONFIG[tf]
-    if len(full_df) < win_len + 25:
+    if len(full_df) < win_len + 30:
         return None
 
     win = full_df.iloc[-win_len:].reset_index(drop=True)
-    prior = full_df.iloc[-(win_len + 25) : -win_len]
+    prior = full_df.iloc[-(win_len + 30) : -win_len]
 
     highs = win["High"].values
     lows = win["Low"].values
     opens = win["Open"].values
     closes = win["Close"].values
 
-    # Body/percentile-anchored ceiling & floor (ignores single-bar freak wicks)
-    res = float(np.percentile(highs, 95))
-    sup = float(np.percentile(lows, 5))
+    res = float(np.percentile(highs, 96))
+    sup = float(np.percentile(lows, 4))
     if sup <= 0 or res <= sup:
         return None
 
-    height_pct = ((res - sup) / sup) * 100.0
+    box_h = res - sup
+    height_pct = (box_h / sup) * 100.0
     if not (cfg["min_height_pct"] <= height_pct <= cfg["max_height_pct"]):
         return None
 
-    # Price must still be inside the consolidation box (not already broken out)
-    last_close = float(closes[-1])
-    if last_close > res * 1.002 or last_close < sup * 0.998:
+    # 1. Hard Outlier / Spike Cap (kills blow-off spikes hiding above resistance or below support)
+    if float(np.max(highs)) > res + (0.15 * box_h):
+        return None
+    if float(np.min(lows)) < sup - (0.15 * box_h):
         return None
 
-    # Box purity: >= 85% of candle bodies contained inside the channel
-    box_h = res - sup
-    body_buf = box_h * 0.12
+    # 2. Price must still be coiled inside the channel (not already broken out)
+    last_close = float(closes[-1])
+    if last_close > res + (0.03 * box_h) or last_close < sup - (0.03 * box_h):
+        return None
+
+    # 3. Strict Box Purity: >=94% of candle bodies contained inside the channel
+    body_buf = box_h * 0.05
     in_box = (
         (np.maximum(opens, closes) <= res + body_buf)
         & (np.minimum(opens, closes) >= sup - body_buf)
     )
     purity = float(np.mean(in_box))
-    if purity < 0.85:
+    if purity < 0.94:
         return None
 
-    # Swing pivot detection near Resistance and Support zones
-    zone_tol = box_h * 0.24
-    k = 2
+    # 4. Range Utilization: rejects dead-middle drift where price never swings floor-to-ceiling
+    if (float(np.std(closes)) / box_h) < 0.22:
+        return None
+
+    # 5. Overall Close Regression Flatness (kills sloping flags/channels relative to box height)
+    x_all = np.arange(win_len)
+    close_slope = float(np.polyfit(x_all, closes, 1)[0])
+    close_drift_ratio = abs(close_slope * win_len) / box_h
+    if close_drift_ratio > 0.20:
+        return None
+
+    # 6. Structural Swing Pivots with Tight 15% Edge Touch Zones
+    k = cfg["pivot_k"]
+    min_gap = cfg["min_swing_bars"]
+    zone_tol = box_h * 0.15
+
     raw_touches = []
     for i in range(k, win_len - k):
-        if highs[i] == np.max(highs[i - k : i + k + 1]) and highs[i] >= res - zone_tol:
+        is_pivot_high = highs[i] == np.max(highs[i - k : i + k + 1])
+        is_pivot_low = lows[i] == np.min(lows[i - k : i + k + 1])
+        if is_pivot_high and highs[i] >= res - zone_tol:
             raw_touches.append(("R", i, float(highs[i])))
-        if lows[i] == np.min(lows[i - k : i + k + 1]) and lows[i] <= sup + zone_tol:
+        if is_pivot_low and lows[i] <= sup + zone_tol:
             raw_touches.append(("S", i, float(lows[i])))
 
     if len(raw_touches) < 4:
         return None
 
-    # Collapse consecutive same-side hits into alternating ping-pong bounces
+    # Collapse consecutive same-side hits & enforce real multi-bar swing spacing
     alt = []
     for side, idx, price in raw_touches:
         if not alt:
@@ -460,7 +469,8 @@ def score_channel_window(full_df, win_len, tf):
             if (side == "R" and price > prev_price) or (side == "S" and price < prev_price):
                 alt[-1] = (side, idx, price)
         else:
-            alt.append((side, idx, price))
+            if (idx - alt[-1][1]) >= min_gap:
+                alt.append((side, idx, price))
 
     if len(alt) < 4:
         return None
@@ -470,34 +480,38 @@ def score_channel_window(full_df, win_len, tf):
     if len(r_pts) < 2 or len(s_pts) < 2:
         return None
 
-    # Left-half vs Right-half symmetry (eliminates L-shapes and late blow-off spikes)
+    # 7. Full-Box Span & Left/Right Symmetry Check
+    if alt[0][1] > win_len * 0.35 or alt[-1][1] < win_len * 0.65:
+        return None
     mid = win_len / 2.0
     left_sides = {s for s, idx, _ in alt if idx < mid}
     right_sides = {s for s, idx, _ in alt if idx >= mid}
     if not ({"R", "S"}.issubset(left_sides) and {"R", "S"}.issubset(right_sides)):
         return None
 
-    # Parallel & flat trendlines (eliminates triangles, wedges, and sloping channels)
-    r_slope = np.polyfit([x for x, _ in r_pts], [y for _, y in r_pts], 1)[0]
-    s_slope = np.polyfit([x for x, _ in s_pts], [y for _, y in s_pts], 1)[0]
-    r_drift_pct = (r_slope * win_len) / res * 100.0
-    s_drift_pct = (s_slope * win_len) / sup * 100.0
+    # 8. Parallel & Flat Resistance/Support Trendlines (Strictly Proportional to Box Height)
+    r_slope = float(np.polyfit([x for x, _ in r_pts], [y for _, y in r_pts], 1)[0])
+    s_slope = float(np.polyfit([x for x, _ in s_pts], [y for _, y in s_pts], 1)[0])
 
-    if abs(r_drift_pct) > cfg["max_drift_pct"] or abs(s_drift_pct) > cfg["max_drift_pct"]:
+    r_drift_ratio = abs(r_slope * win_len) / box_h
+    s_drift_ratio = abs(s_slope * win_len) / box_h
+    div_ratio = abs((r_slope - s_slope) * win_len) / box_h
+
+    if r_drift_ratio > 0.18 or s_drift_ratio > 0.18:
         return None
-    if abs(r_drift_pct - s_drift_pct) > cfg["max_div_pct"]:
+    if div_ratio > 0.15:
         return None
 
-    # --- 100-Point Textbook Quality Score ---
-    # 1. Ping-Pong Symmetry (30 pts)
+    # --- 100-Point V2 Textbook Quality Score ---
+    # 1. Alternating Multi-Bar Touches (30 pts)
     touch_score = min(30.0, 18.0 + (len(alt) - 4) * 4.0)
 
-    # 2. Parallel Flatness (25 pts)
-    avg_drift = (abs(r_drift_pct) + abs(s_drift_pct)) / 2.0
-    flat_score = max(0.0, 25.0 * (1.0 - avg_drift / cfg["max_drift_pct"]))
+    # 2. True Horizontal Flatness & Parallelism (25 pts)
+    avg_flat_err = (r_drift_ratio + s_drift_ratio + close_drift_ratio) / 3.0
+    flat_score = max(0.0, 25.0 * (1.0 - avg_flat_err / 0.19))
 
     # 3. Box Purity (20 pts)
-    purity_score = max(0.0, min(20.0, ((purity - 0.85) / 0.15) * 20.0))
+    purity_score = max(0.0, min(20.0, ((purity - 0.94) / 0.06) * 20.0))
 
     # 4. Volume Dry-Up (15 pts)
     box_vols = clean_volume_series(full_df.iloc[-win_len:], tf)
@@ -507,13 +521,15 @@ def score_channel_window(full_df, win_len, tf):
     vol_ratio = avg_box_vol / avg_prior_vol if avg_prior_vol > 0 else 1.0
     vol_score = max(0.0, min(15.0, ((1.10 - vol_ratio) / 0.45) * 15.0))
 
-    # 5. Prior Trend Context (10 pts)
+    # 5. Structural Duration + Prior Trend Context (10 pts)
+    dur_ratio = (win_len - cfg["windows"][0]) / max(1, (cfg["windows"][-1] - cfg["windows"][0]))
+    dur_score = 5.0 * dur_ratio
     prior_start = float(prior["Close"].iloc[0])
     prior_end = float(prior["Close"].iloc[-1])
     prior_move_pct = (abs(prior_end - prior_start) / prior_start * 100.0) if prior_start > 0 else 0.0
-    trend_score = min(10.0, (prior_move_pct / cfg["prior_move_ref"]) * 10.0)
+    trend_score = min(5.0, (prior_move_pct / cfg["prior_move_ref"]) * 5.0)
 
-    total_score = round(touch_score + flat_score + purity_score + vol_score + trend_score, 1)
+    total_score = round(touch_score + flat_score + purity_score + vol_score + dur_score + trend_score, 1)
     if total_score < cfg["min_score"]:
         return None
 
@@ -549,7 +565,7 @@ def detect_best_channel(df, tf):
 
 
 # ==============================================================================
-# PLAYWRIGHT VISUAL ENGINE (USER'S VERIFIED LOGIN + 3-TIER NATIVE CAPTURE)
+# PLAYWRIGHT VISUAL ENGINE (USER'S LOGIN + FIXED 1M / 5D ZOOM FRAMING)
 # ==============================================================================
 def automate_tv_login(page):
     if not TV_USERNAME or not TV_PASSWORD:
@@ -617,25 +633,18 @@ def capture_channel_chart(page, tv_symbol, tf):
         except Exception:
             pass
 
+    # Clean zoom: click 1M (for 1H) or 5D (for 15m), then restore exact interval WITHOUT zooming out
     try:
         page.get_by_text(tv_range, exact=True).click(timeout=3000)
         page.wait_for_timeout(1500)
         page.keyboard.type(tv_interval, delay=100)
         page.keyboard.press("Enter")
         page.wait_for_timeout(2500)
-        for _ in range(2):
-            page.keyboard.press("Control+ArrowDown")
-            page.wait_for_timeout(200)
-        for _ in range(3):
-            page.keyboard.press("ArrowLeft")
-            page.wait_for_timeout(100)
     except Exception:
-        for _ in range(3):
-            page.keyboard.press("Control+ArrowDown")
-            page.wait_for_timeout(150)
+        pass
 
     page.mouse.click(720, 405)
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(800)
     native_success = False
 
     # Tier 1: Native Ctrl+Alt+S snapshot download
@@ -872,7 +881,6 @@ def run_scan():
             q["is_reentry"] = is_reentry
             radar_by_tf[q["timeframe"]].append(q)
 
-    # Expire inactive channels from history
     expired_keys = []
     for key, record in history.items():
         if key not in qualified_keys:
@@ -888,7 +896,6 @@ def run_scan():
     for key in expired_keys:
         del history[key]
 
-    # Launch Playwright ONLY if there are new Day 1 channel charts to capture
     if new_full_alerts:
         print(f"\n[!] Initializing Visual Engine for {len(new_full_alerts)} Day 1 channel chart(s)...")
         with sync_playwright() as p:
@@ -939,7 +946,7 @@ def run_scan():
             send_daily_radar_to_discord(radar_by_tf[tf], tf)
 
     if not all_qualified:
-        print("\n0 channels met textbook criteria today. Silent exit (no Discord post).")
+        print("\n0 channels met strict V2 textbook criteria today. Silent exit (no Discord post).")
 
     save_watchlist(all_qualified)
     save_alert_history(history)
