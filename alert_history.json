@@ -5,7 +5,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 4474.32,
         "support": 4338.7
@@ -16,7 +16,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1145.02,
         "support": 1118.48
@@ -27,7 +27,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 416.67,
         "support": 405.19
@@ -38,7 +38,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1254.52,
         "support": 1213.81
@@ -49,7 +49,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 588.45,
         "support": 564.09
@@ -60,7 +60,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 4113.68,
         "support": 3909.97
@@ -71,7 +71,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 873.82,
         "support": 850.11
@@ -82,7 +82,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 2640.5,
         "support": 2576.8
@@ -93,7 +93,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1136.56,
         "support": 1120.63
@@ -104,7 +104,7 @@
         "first_alert_date": "2026-12-04",
         "last_seen_date": "2026-12-04",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1308.02,
         "support": 1294.67
