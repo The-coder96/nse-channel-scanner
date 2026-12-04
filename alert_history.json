@@ -1,0 +1,112 @@
+{
+    "NSE:DATAPATTNS|1h": {
+        "symbol": "DATAPATTNS",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 4474.32,
+        "support": 4338.7
+    },
+    "NSE:BDL|1h": {
+        "symbol": "BDL",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1145.02,
+        "support": 1118.48
+    },
+    "NSE:DABUR|1h": {
+        "symbol": "DABUR",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 416.67,
+        "support": 405.19
+    },
+    "NSE:MOTILALOFS|1h": {
+        "symbol": "MOTILALOFS",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1254.52,
+        "support": 1213.81
+    },
+    "NSE:PGEL|1h": {
+        "symbol": "PGEL",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 588.45,
+        "support": 564.09
+    },
+    "NSE:MCX|1h": {
+        "symbol": "MCX",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 4113.68,
+        "support": 3909.97
+    },
+    "NSE:HDFCBANK|1h": {
+        "symbol": "HDFCBANK",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 873.82,
+        "support": 850.11
+    },
+    "NSE:HDFCAMC|1h": {
+        "symbol": "HDFCAMC",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 2640.5,
+        "support": 2576.8
+    },
+    "NSE:BDL|15m": {
+        "symbol": "BDL",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1136.56,
+        "support": 1120.63
+    },
+    "NSE:NESTLEIND|15m": {
+        "symbol": "NESTLEIND",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-04",
+        "last_seen_date": "2026-12-04",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1308.02,
+        "support": 1294.67
+    }
+}
