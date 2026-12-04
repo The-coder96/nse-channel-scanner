@@ -1,0 +1,7 @@
+yfinance>=0.2.50
+pandas>=2.2.0
+numpy>=1.26.0
+requests>=2.31.0
+playwright>=1.48.0
+exchange-calendars>=4.5.0
+holidays>=0.58
