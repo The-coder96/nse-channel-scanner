@@ -7,7 +7,7 @@
         "days_in_zone": 1,
         "active": true,
         "reentered_today": false,
-        "resistance": 367.79,
+        "resistance": 367.3,
         "support": 352.0
     },
     "NSE:MARUTI|15m": {
@@ -18,7 +18,7 @@
         "days_in_zone": 1,
         "active": true,
         "reentered_today": false,
-        "resistance": 13691.0,
-        "support": 13459.5
+        "resistance": 13687.5,
+        "support": 13459.0
     }
 }
