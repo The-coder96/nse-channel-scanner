@@ -8,7 +8,8 @@
         "active": true,
         "reentered_today": false,
         "resistance": 367.3,
-        "support": 352.0
+        "support": 352.0,
+        "segment": "F&O"
     },
     "NSE:MARUTI|15m": {
         "symbol": "MARUTI",
@@ -19,6 +20,55 @@
         "active": true,
         "reentered_today": false,
         "resistance": 13689.25,
-        "support": 13458.5
+        "support": 13458.5,
+        "segment": "F&O"
+    },
+    "NSE:PVRINOX|1h": {
+        "symbol": "PVRINOX",
+        "segment": "Cash",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-07",
+        "last_seen_date": "2026-12-07",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1718.7,
+        "support": 1633.88
+    },
+    "NSE:PARADEEP|1h": {
+        "symbol": "PARADEEP",
+        "segment": "Cash",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-07",
+        "last_seen_date": "2026-12-07",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 142.59,
+        "support": 136.24
+    },
+    "NSE:ASAHIINDIA|1h": {
+        "symbol": "ASAHIINDIA",
+        "segment": "Cash",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-07",
+        "last_seen_date": "2026-12-07",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1203.67,
+        "support": 1155.1
+    },
+    "NSE:MGL|15m": {
+        "symbol": "MGL",
+        "segment": "Cash",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-07",
+        "last_seen_date": "2026-12-07",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1096.0,
+        "support": 1067.75
     }
 }
