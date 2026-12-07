@@ -45,16 +45,17 @@ jobs:
           BYPASS_GUARDS: ${{ inputs.bypass_guards || 'false' }}
         run: python watchdog.py
 
-      - name: Commit Updated Watchlist & History
+      - name: Commit Updated Watchlist, History & Trade Journal
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           if [ -f watchlist.json ]; then git add watchlist.json; fi
           if [ -f alert_history.json ]; then git add alert_history.json; fi
+          if [ -f trade_journal.csv ]; then git add trade_journal.csv; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist or alert history. Skipping commit and push."
+            echo "No changes to watchlist, alert history, or trade journal. Skipping commit and push."
           else
-            git commit -m "Watchdog: Update watchlist and alert history after breakout check"
+            git commit -m "Watchdog: Update watchlist, alert history, and trade journal"
             git pull --rebase origin main
             git push
           fi
