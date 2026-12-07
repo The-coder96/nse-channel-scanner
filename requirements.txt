@@ -4,5 +4,6 @@ numpy>=1.26.0
 requests>=2.31.0
 matplotlib>=3.8.0
 mplfinance>=0.12.10b0
+six>=1.16.0
 exchange-calendars>=4.5.0
 holidays>=0.58
