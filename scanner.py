@@ -1,17 +1,18 @@
 """
-NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTBOOK EDITION (1H & 15M)
-========================================================================================
-1. Dynamically pulls the live NSE F&O stock universe from NSE archives.
-2. Scans all F&O equities on 1H (swing) and 15m (intraday) timeframes using yfinance batching.
-3. Enforces strict textbook horizontal rectangle geometry:
-   - Adaptive window sweep with smart entry-ramp trimming (45-150 bars on 1H, 55-185 on 15m)
-   - Body-anchored boundary refinement + zero-range stub filtering + anti-knife entry guard
-   - Strict candle body containment (>=96%) + controlled wicks + smooth candle-to-box ratio
-   - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
-   - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
+NSE NIFTY 500 + F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTBOOK EDITION (1H & 15M)
+====================================================================================================
+1. Dynamically pulls the live deduplicated union of NSE F&O + Nifty 500 equities from NSE archives
+   and tags each symbol as [F&O] or [Cash].
+2. Scans all equities on 1H (swing) and 15m (intraday) timeframes using chunked yfinance batching.
+3. Enforces strict textbook horizontal rectangle geometry (unchanged V3 engine):
+  - Adaptive window sweep with smart entry-ramp trimming (45-150 bars on 1H, 80-225 on 15m)
+  - Body-anchored boundary refinement + zero-range stub filtering + anti-knife entry guard
+  - Strict candle body containment (>=96%) + controlled wicks + smooth candle-to-box ratio
+  - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
+  - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
 4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
-   - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
-   - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
+  - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
+  - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
 5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
 """
 
@@ -47,7 +48,7 @@ except ImportError:
 
 warnings.filterwarnings("ignore")
 IST = timezone(timedelta(hours=5, minutes=30), name="Asia/Kolkata")
-PROJECT_NAME = "NSE F&O Channel Scanner"
+PROJECT_NAME = "NSE Channel Scanner"
 
 # ==============================================================================
 # CONFIGURATION & EASY TOGGLES
@@ -64,8 +65,14 @@ NSE_FNO_URLS = [
     "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv",
     "https://archives.nseindia.com/content/fo/fo_mktlots.csv",
 ]
+NSE_NIFTY500_URLS = [
+    "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+    "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
+    "https://archives.nseindia.com/content/indices/ind_nifty500list.csv",
+]
 NSE_NIFTY200_FALLBACK_URLS = [
     "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv",
+    "https://www.niftyindices.com/IndexConstituent/ind_nifty200list.csv",
     "https://archives.nseindia.com/content/indices/ind_nifty200list.csv",
 ]
 INDEX_EXCLUSIONS = {
@@ -200,10 +207,10 @@ def get_indian_market_status(date_str):
 
 
 # ==============================================================================
-# 🌐 DYNAMIC LIVE NSE F&O STOCK HARVESTER
+# 🌐 DYNAMIC LIVE NSE UNIVERSE HARVESTER (NIFTY 500 + F&O DEDUPLICATED UNION)
 # ==============================================================================
-def fetch_live_fno_symbols():
-    headers = {
+def _nse_request_headers():
+    return {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -212,19 +219,48 @@ def fetch_live_fno_symbols():
         "Referer": "https://www.nseindia.com/",
     }
 
+
+def _is_valid_csv_response(res, required_header_tokens):
+    """Reject silent PDF/HTML redirects and verify expected CSV header tokens exist."""
+    if res is None or res.status_code != 200:
+        return False
+    text = (res.text or "").lstrip()
+    if not text:
+        return False
+    head = text[:500].upper()
+    if head.startswith("%PDF") or head.startswith("<!DOCTYPE") or head.startswith("<HTML"):
+        return False
+    content_type = (res.headers.get("Content-Type") or "").lower()
+    if "pdf" in content_type or "html" in content_type:
+        return False
+    first_lines = "\n".join(text.splitlines()[:5]).upper()
+    return any(tok.upper() in first_lines for tok in required_header_tokens)
+
+
+def _is_clean_equity_symbol(sym):
+    if not sym:
+        return False
+    if sym in INDEX_EXCLUSIONS:
+        return False
+    if " " in sym or sym.startswith("NIFTY") or sym.startswith("DUMMY"):
+        return False
+    return True
+
+
+def _fetch_fno_set(headers):
     for url in NSE_FNO_URLS:
         try:
             print(f"[*] Fetching live NSE F&O stock list from {url}...")
             res = requests.get(url, headers=headers, timeout=25)
-            if res.status_code != 200 or not res.text.strip():
+            if not _is_valid_csv_response(res, ["SYMBOL"]):
+                print(f"⚠️ Skipping invalid/non-CSV F&O response from {url} (status={res.status_code}).")
                 continue
 
             rows = list(csv.reader(io.StringIO(res.text)))
             in_stocks_section = False
             saw_divider = any("INDIVIDUAL SECURITIES" in ",".join(r).upper() for r in rows)
 
-            symbols = []
-            seen = set()
+            fno_set = set()
             for row in rows:
                 if len(row) < 2:
                     continue
@@ -236,41 +272,89 @@ def fetch_live_fno_symbols():
                     continue
 
                 sym = row[1].strip().upper()
-                if not sym or sym in INDEX_EXCLUSIONS or " " in sym or sym.startswith("NIFTY"):
-                    continue
-                if sym not in seen:
-                    seen.add(sym)
-                    symbols.append(sym)
+                if _is_clean_equity_symbol(sym):
+                    fno_set.add(sym)
 
-            if len(symbols) >= 100:
-                print(f"✅ Harvested {len(symbols)} live NSE F&O stocks dynamically.")
-                return sorted(symbols)
+            if len(fno_set) >= 100:
+                print(f"✅ Harvested {len(fno_set)} live NSE F&O stocks.")
+                return fno_set
         except Exception as e:
             print(f"⚠️ NSE F&O archive fetch failed ({url}): {e}")
+    return set()
 
-    for url in NSE_NIFTY200_FALLBACK_URLS:
+
+def _fetch_index_csv_set(urls, label, headers, min_expected=100):
+    for url in urls:
         try:
-            print(f"[*] Falling back to NSE Nifty 200 archive: {url}...")
-            df = pd.read_csv(url, storage_options={"User-Agent": headers["User-Agent"]})
-            if "Symbol" in df.columns:
-                symbols = sorted(
-                    {str(s).strip().upper() for s in df["Symbol"].dropna().tolist() if str(s).strip()}
-                )
-                if len(symbols) >= 100:
-                    warn = (
-                        f"NSE F&O lot-size CSV unreachable; fell back to live Nifty 200 "
-                        f"({len(symbols)} stocks) from {url}."
-                    )
-                    print(f"⚠️ {warn}")
-                    send_error_to_discord(warn, context="Dynamic F&O Fallback")
-                    return symbols
-        except Exception as e:
-            print(f"⚠️ Nifty 200 fallback failed ({url}): {e}")
+            print(f"[*] Fetching live NSE {label} list from {url}...")
+            res = requests.get(url, headers=headers, timeout=25)
+            if not _is_valid_csv_response(res, ["SYMBOL"]):
+                print(f"⚠️ Skipping invalid/non-CSV {label} response from {url} (status={res.status_code}).")
+                continue
 
-    err = "Critical error: Could not harvest live NSE F&O or Nifty 200 ticker list from NSE archives."
+            df = pd.read_csv(io.StringIO(res.text))
+            sym_col = next((c for c in df.columns if str(c).strip().upper() == "SYMBOL"), None)
+            if sym_col is None:
+                continue
+
+            symbols = set()
+            for raw_s in df[sym_col].dropna().tolist():
+                sym = str(raw_s).strip().upper()
+                if _is_clean_equity_symbol(sym):
+                    symbols.add(sym)
+
+            if len(symbols) >= min_expected:
+                print(f"✅ Harvested {len(symbols)} live NSE {label} stocks.")
+                return symbols
+        except Exception as e:
+            print(f"⚠️ NSE {label} fetch failed ({url}): {e}")
+    return set()
+
+
+def fetch_live_universe():
+    """Return (sorted deduplicated Nifty 500 + F&O list, fno_set)."""
+    headers = _nse_request_headers()
+    fno_set = _fetch_fno_set(headers)
+    n500_set = _fetch_index_csv_set(NSE_NIFTY500_URLS, "Nifty 500", headers, min_expected=350)
+
+    if fno_set or n500_set:
+        if not fno_set:
+            warn = f"NSE F&O archive unreachable; proceeding with Nifty 500 only ({len(n500_set)} stocks)."
+            print(f"⚠️ {warn}")
+            send_error_to_discord(warn, context="Partial Universe Warning")
+        elif not n500_set:
+            warn = f"NSE Nifty 500 archive unreachable; proceeding with F&O only ({len(fno_set)} stocks)."
+            print(f"⚠️ {warn}")
+            send_error_to_discord(warn, context="Partial Universe Warning")
+
+        universe = sorted(fno_set | n500_set)
+        cash_count = len(universe) - len(fno_set)
+        print(
+            f"✅ Active scan universe: {len(universe)} unique stocks "
+            f"({len(fno_set)} F&O + {cash_count} Cash)."
+        )
+        return universe, fno_set
+
+    n200_set = _fetch_index_csv_set(NSE_NIFTY200_FALLBACK_URLS, "Nifty 200 Fallback", headers, min_expected=100)
+    if n200_set:
+        warn = (
+            f"Both NSE F&O and Nifty 500 archives unreachable; fell back to live Nifty 200 "
+            f"({len(n200_set)} stocks)."
+        )
+        print(f"⚠️ {warn}")
+        send_error_to_discord(warn, context="Dynamic Universe Fallback")
+        return sorted(n200_set), set()
+
+    err = "Critical error: Could not harvest live NSE F&O, Nifty 500, or Nifty 200 ticker lists."
     print(f"❌ {err}")
-    send_error_to_discord(err, context="Dynamic F&O Harvester")
+    send_error_to_discord(err, context="Dynamic Universe Harvester")
     sys.exit(1)
+
+
+def fetch_live_fno_symbols():
+    """Backward-compatible helper returning the active deduplicated scan universe."""
+    universe, _ = fetch_live_universe()
+    return universe
 
 
 def to_tv_symbol(nse_symbol):
@@ -314,6 +398,7 @@ def save_watchlist(qualified_items):
         watchlist.append({
             "key": q["key"],
             "symbol": q["symbol"],
+            "segment": q.get("segment", "F&O"),
             "tv_symbol": q["tv_symbol"],
             "yf_symbol": q["yf_symbol"],
             "timeframe": q["timeframe"],
@@ -383,19 +468,27 @@ def download_batch_ohlcv(symbols, tf, ist_now, chunk_size=50):
     for i in range(0, len(symbols), chunk_size):
         chunk = symbols[i : i + chunk_size]
         yf_tickers = [to_yf_symbol(s) for s in chunk]
-        try:
-            raw = yf.download(
-                tickers=yf_tickers,
-                period=cfg["period"],
-                interval=cfg["interval"],
-                group_by="ticker",
-                auto_adjust=False,
-                progress=False,
-                threads=True,
-            )
-            if raw is None or raw.empty:
-                continue
+        raw = None
 
+        for attempt in range(2):
+            try:
+                raw = yf.download(
+                    tickers=yf_tickers,
+                    period=cfg["period"],
+                    interval=cfg["interval"],
+                    group_by="ticker",
+                    auto_adjust=False,
+                    progress=False,
+                    threads=True,
+                )
+                if raw is not None and not raw.empty:
+                    break
+            except Exception as e:
+                print(f"⚠️ Batch download warning ({tf}, chunk {i}, attempt {attempt + 1}): {e}")
+            if attempt == 0:
+                time.sleep(2.0)
+
+        if raw is not None and not raw.empty:
             if len(chunk) == 1:
                 df = normalize_ohlcv(raw, tf, ist_now)
                 if not df.empty:
@@ -407,9 +500,8 @@ def download_batch_ohlcv(symbols, tf, ist_now, chunk_size=50):
                         sub_df = normalize_ohlcv(raw[yf_sym].copy(), tf, ist_now)
                         if not sub_df.empty:
                             data_map[sym] = sub_df
-        except Exception as e:
-            print(f"⚠️ Batch download warning ({tf}, chunk {i}): {e}")
-        time.sleep(0.4)
+
+        time.sleep(1.2)
 
     return data_map
 
@@ -908,12 +1000,13 @@ def send_day1_chart_to_discord(q, image_path):
         return False
 
     tf = q["timeframe"]
+    seg = q.get("segment", "F&O")
     tv_interval = TF_CONFIG[tf]["tv_interval"]
     formatted_symbol = q["tv_symbol"].replace(":", "%3A")
     tv_link = f"<https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}>"
 
     content = (
-        f"📦 **NEW HORIZONTAL CHANNEL [{tf.upper()}]: {q['symbol']}** | Score: **{q['score']}/100**\n\n"
+        f"📦 **NEW HORIZONTAL CHANNEL [{tf.upper()}] [{seg}]: {q['symbol']}** | Score: **{q['score']}/100**\n\n"
         f"**LEVELS & GEOMETRY**\n"
         f"• Last Close: ₹{q['current_price']:,.2f}\n"
         f"• Resistance Zone: ₹{q['resistance']:,.2f} ({q['dist_res_pct']:.2f}% away)\n"
@@ -939,7 +1032,7 @@ def send_day1_chart_to_discord(q, image_path):
 
         if res.status_code in [200, 204]:
             sent_ok = True
-            print(f"[+] Sent Day 1 {tf.upper()} chart alert for {q['symbol']}")
+            print(f"[+] Sent Day 1 {tf.upper()} [{seg}] chart alert for {q['symbol']}")
         else:
             send_error_to_discord(
                 f"Watchlist webhook returned {res.status_code} for {q['symbol']}: {res.text}",
@@ -967,12 +1060,13 @@ def send_daily_radar_to_discord(radar_items, tf):
 
     lines = []
     for idx, q in enumerate(sorted_items, start=1):
+        seg = q.get("segment", "F&O")
         formatted_symbol = q["tv_symbol"].replace(":", "%3A")
         tv_url = f"https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}"
         name_str = f"**[{q['symbol']}](<{tv_url}>)**" if CLICKABLE_RADAR_LINKS else f"**{q['symbol']}**"
         tag = "*(Re-entered)*" if q.get("is_reentry") else f"Day {q.get('days_in_zone', 2)}"
         lines.append(
-            f"{idx}. {name_str} (Score {q['score']}) — ₹{q['current_price']:,.2f} | "
+            f"{idx}. {name_str} [{seg}] (Score {q['score']}) — ₹{q['current_price']:,.2f} | "
             f"**{q['nearest_edge_pct']:.2f}% from {q['nearest_edge']}** | "
             f"Box: ₹{q['support']:,.2f}–₹{q['resistance']:,.2f} ({q['height_pct']:.1f}%) | {tag}"
         )
@@ -1008,14 +1102,14 @@ def run_scan():
     today_date = ist_now.date()
     today_str = today_date.strftime("%Y-%m-%d")
 
-    symbols = fetch_live_fno_symbols()
+    symbols, fno_set = fetch_live_universe()
     history = load_alert_history()
     all_qualified = []
     ohlcv_by_tf = {}
 
     for tf in ["1h", "15m"]:
         cfg = TF_CONFIG[tf]
-        print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(symbols)} F&O stocks...")
+        print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(symbols)} Nifty 500 + F&O stocks...")
         ohlcv_map = download_batch_ohlcv(symbols, tf, ist_now)
         ohlcv_by_tf[tf] = ohlcv_map
         print(f"[Pass {tf.upper()}] Scoring {len(ohlcv_map)} valid datasets...")
@@ -1028,6 +1122,7 @@ def run_scan():
                     tv_sym = to_tv_symbol(sym)
                     box_bars = min(len(df), int(res["bars"]))
                     res["symbol"] = sym
+                    res["segment"] = "F&O" if sym in fno_set else "Cash"
                     res["tv_symbol"] = tv_sym
                     res["yf_symbol"] = to_yf_symbol(sym)
                     res["key"] = f"{tv_sym}|{tf}"
@@ -1077,6 +1172,7 @@ def run_scan():
 
             record.update({
                 "symbol": q["symbol"],
+                "segment": q.get("segment", "F&O"),
                 "timeframe": q["timeframe"],
                 "last_seen_date": today_str,
                 "days_in_zone": days_in_zone,
@@ -1116,6 +1212,7 @@ def run_scan():
                 if sent_ok:
                     history[q["key"]] = {
                         "symbol": q["symbol"],
+                        "segment": q.get("segment", "F&O"),
                         "timeframe": q["timeframe"],
                         "first_alert_date": today_str,
                         "last_seen_date": today_str,
@@ -1150,7 +1247,8 @@ def run_scan():
 
 if __name__ == "__main__":
     try:
-        if ENABLE_HOLIDAY_INTERCEPTOR:
+        bypass_guards = os.environ.get("BYPASS_GUARDS", "").strip().lower() == "true"
+        if ENABLE_HOLIDAY_INTERCEPTOR and not bypass_guards:
             today_str = datetime.now(tz=IST).strftime("%Y-%m-%d")
             status = get_indian_market_status(today_str)
             if status["is_weekend"] or not status["is_open"]:
