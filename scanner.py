@@ -1,14 +1,14 @@
 """
-NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V2 STRICT TEXTBOOK EDITION (1H & 15M)
+NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTBOOK EDITION (1H & 15M)
 ========================================================================================
 1. Dynamically pulls the live NSE F&O stock universe from NSE archives.
 2. Scans all F&O equities on 1H (swing) and 15m (intraday) timeframes using yfinance batching.
 3. Enforces strict textbook horizontal rectangle geometry:
-   - Structural duration (45-120 bars on 1H, 35-95 bars on 15m)
-   - Hard outlier/spike cap (no hidden blow-off spikes outside box edges)
-   - Slope flatness measured strictly relative to box height (kills wedges & drifting flags)
-   - True multi-bar alternating swings (k=4 pivots, >=5-bar swing spacing, tight 15% touch zones)
-   - Full span coverage + >=94% candle body purity + close range utilization
+   - Adaptive window sweep with smart entry-ramp trimming (45-150 bars on 1H, 55-185 on 15m)
+   - Body-anchored boundary refinement + zero-range stub filtering + anti-knife entry guard
+   - Strict candle body containment (>=96%) + controlled wicks + smooth candle-to-box ratio
+   - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
+   - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
 4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
    - Day 1: Logs into TradingView via Playwright and sends properly framed native PNG chart.
    - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
@@ -74,31 +74,39 @@ TF_CONFIG = {
         "label": "1H Swing",
         "period": "6mo",
         "interval": "1h",
-        "windows": [45, 65, 90, 120],
-        "min_height_pct": 2.5,
-        "max_height_pct": 9.5,
-        "pivot_k": 4,
-        "min_swing_bars": 5,
-        "prior_move_ref": 6.0,
+        "min_bars": 45,
+        "max_bars": 150,
+        "window_step": 3,
+        "min_height_pct": 2.0,
+        "max_height_pct": 6.8,
+        "min_swing_bars": 4,
+        "min_touches": 5,
+        "dur_sat_bars": 75,
+        "prior_bars": 35,
+        "prior_move_ref": 5.0,
         "tv_interval": "60",
         "tv_range": "1M",
         "max_results": 8,
-        "min_score": 72.0,
+        "min_score": 74.0,
     },
     "15m": {
         "label": "15m Intraday",
         "period": "20d",
         "interval": "15m",
-        "windows": [35, 50, 70, 95],
-        "min_height_pct": 1.0,
-        "max_height_pct": 3.5,
-        "pivot_k": 3,
-        "min_swing_bars": 4,
-        "prior_move_ref": 2.5,
+        "min_bars": 55,
+        "max_bars": 185,
+        "window_step": 5,
+        "min_height_pct": 1.1,
+        "max_height_pct": 3.8,
+        "min_swing_bars": 5,
+        "min_touches": 5,
+        "dur_sat_bars": 85,
+        "prior_bars": 40,
+        "prior_move_ref": 2.0,
         "tv_interval": "15",
         "tv_range": "5D",
         "max_results": 8,
-        "min_score": 72.0,
+        "min_score": 74.0,
     },
 }
 
@@ -312,7 +320,7 @@ def save_watchlist(qualified_items):
 
 
 # ==============================================================================
-# BATCH YFINANCE DOWNLOADER & V2 STRICT TEXTBOOK SCORING ENGINE (0-100)
+# BATCH YFINANCE DOWNLOADER & V3 STRICT TEXTBOOK SCORING ENGINE (0-100)
 # ==============================================================================
 def normalize_ohlcv(df, tf, ist_now):
     if df is None or df.empty:
@@ -334,8 +342,10 @@ def normalize_ohlcv(df, tf, ist_now):
         df.index = df.index.tz_convert(IST)
 
     if len(df) > 1 and df.index[-1].date() == ist_now.date():
-        bar_mins = 60 if tf == "1h" else 15
-        if (ist_now - df.index[-1]).total_seconds() < bar_mins * 60:
+        last_ts = df.index[-1]
+        is_1h_stub = (tf == "1h") and (last_ts.hour == 15 and last_ts.minute == 15)
+        bar_mins = 15 if (tf == "15m" or is_1h_stub) else 60
+        if (ist_now - last_ts).total_seconds() < bar_mins * 60:
             df = df.iloc[:-1]
 
     return df
@@ -387,22 +397,81 @@ def clean_volume_series(df, tf):
     return vols[vols > 0]
 
 
-def score_channel_window(full_df, win_len, tf):
+def refine_boundaries(highs, lows, opens, closes):
+    """Estimate horizontal resistance and support anchored on candle bodies and touch clusters."""
+    body_top = np.maximum(opens, closes)
+    body_bot = np.minimum(opens, closes)
+    r_cand = float(max(np.percentile(body_top, 98), np.percentile(highs, 96)))
+    s_cand = float(min(np.percentile(body_bot, 2), np.percentile(lows, 4)))
+    if s_cand <= 0 or r_cand <= s_cand:
+        return None, None
+
+    bh = r_cand - s_cand
+    r_wicks = highs[(highs >= r_cand - 0.10 * bh) & (highs <= r_cand + 0.18 * bh)]
+    s_wicks = lows[(lows <= s_cand + 0.10 * bh) & (lows >= s_cand - 0.18 * bh)]
+    res = float(np.percentile(r_wicks, 75)) if len(r_wicks) >= 2 else r_cand
+    sup = float(np.percentile(s_wicks, 25)) if len(s_wicks) >= 2 else s_cand
+    return res, sup
+
+
+def extract_valid_touches(highs, lows, res, sup, box_h, min_swing_bars, prior_highs, prior_lows):
+    """Extract alternating resistance/support swing touches, ignoring zero-range ticks and entry knives."""
+    n = len(highs)
+    zone_tol = box_h * 0.18
+    is_real_bar = highs > lows
+    in_r = is_real_bar & (highs >= (res - zone_tol))
+    in_s = is_real_bar & (lows <= (sup + zone_tol))
+
+    prior_was_above_r = len(prior_highs) > 0 and float(np.max(prior_highs[-3:])) > res + 0.12 * box_h
+    prior_was_below_s = len(prior_lows) > 0 and float(np.min(prior_lows[-3:])) < sup - 0.12 * box_h
+
+    touches = []
+    for i in range(n):
+        if in_r[i] and in_s[i]:
+            continue
+        if in_r[i]:
+            if i <= 3 and prior_was_above_r and (i == 0 or highs[i] <= highs[i - 1]):
+                continue
+            price = float(highs[i])
+            if not touches:
+                touches.append(("R", i, price))
+            elif touches[-1][0] == "R":
+                if price >= touches[-1][2]:
+                    touches[-1] = ("R", i, price)
+            elif (i - touches[-1][1]) >= min_swing_bars:
+                touches.append(("R", i, price))
+        elif in_s[i]:
+            if i <= 3 and prior_was_below_s and (i == 0 or lows[i] >= lows[i - 1]):
+                continue
+            price = float(lows[i])
+            if not touches:
+                touches.append(("S", i, price))
+            elif touches[-1][0] == "S":
+                if price <= touches[-1][2]:
+                    touches[-1] = ("S", i, price)
+            elif (i - touches[-1][1]) >= min_swing_bars:
+                touches.append(("S", i, price))
+    return touches
+
+
+def score_channel_window(full_df, win_len, tf, trim_start=True):
+    """Evaluate whether the trailing window forms a textbook horizontal consolidation channel."""
     cfg = TF_CONFIG[tf]
-    if len(full_df) < win_len + 30:
+    if len(full_df) < win_len + cfg["prior_bars"]:
         return None
 
-    win = full_df.iloc[-win_len:].reset_index(drop=True)
-    prior = full_df.iloc[-(win_len + 30) : -win_len]
+    win = full_df.iloc[-win_len:]
+    prior = full_df.iloc[-(win_len + cfg["prior_bars"]) : -win_len]
 
     highs = win["High"].values
     lows = win["Low"].values
     opens = win["Open"].values
     closes = win["Close"].values
+    prior_highs = prior["High"].values
+    prior_lows = prior["Low"].values
 
-    res = float(np.percentile(highs, 96))
-    sup = float(np.percentile(lows, 4))
-    if sup <= 0 or res <= sup:
+    res, sup = refine_boundaries(highs, lows, opens, closes)
+    if res is None or sup is None or sup <= 0 or res <= sup:
         return None
 
     box_h = res - sup
@@ -410,69 +479,97 @@ def score_channel_window(full_df, win_len, tf):
     if not (cfg["min_height_pct"] <= height_pct <= cfg["max_height_pct"]):
         return None
 
-    # 1. Hard Outlier / Spike Cap (kills blow-off spikes hiding above resistance or below support)
-    if float(np.max(highs)) > res + (0.15 * box_h):
-        return None
-    if float(np.min(lows)) < sup - (0.15 * box_h):
-        return None
-
-    # 2. Price must still be coiled inside the channel (not already broken out)
+    # Price must still be coiled inside the channel (not already broken out)
     last_close = float(closes[-1])
     if last_close > res + (0.03 * box_h) or last_close < sup - (0.03 * box_h):
         return None
 
-    # 3. Strict Box Purity: >=94% of candle bodies contained inside the channel
-    body_buf = box_h * 0.05
-    in_box = (
-        (np.maximum(opens, closes) <= res + body_buf)
-        & (np.minimum(opens, closes) >= sup - body_buf)
-    )
+    body_top = np.maximum(opens, closes)
+    body_bot = np.minimum(opens, closes)
+
+    # Trim leading trend-entry bars outside the box so channel start aligns cleanly
+    if trim_start:
+        in_rough = (body_top <= res + 0.08 * box_h) & (body_bot >= sup - 0.08 * box_h)
+        first_in = 0
+        while first_in < win_len - cfg["min_bars"] and not in_rough[first_in]:
+            first_in += 1
+        if 0 < first_in <= 12:
+            new_w = win_len - first_in
+            if new_w >= cfg["min_bars"]:
+                return score_channel_window(full_df, new_w, tf, trim_start=False)
+
+    # 1. Strict Candle Body Purity & Multi-Bar Breakout Cap
+    body_buf = box_h * 0.06
+    in_box = (body_top <= res + body_buf) & (body_bot >= sup - body_buf)
     purity = float(np.mean(in_box))
-    if purity < 0.94:
+    if purity < 0.96:
         return None
 
-    # 4. Range Utilization: rejects dead-middle drift where price never swings floor-to-ceiling
-    if (float(np.std(closes)) / box_h) < 0.22:
+    far_bodies_above = int(np.sum((body_top - res) > 0.14 * box_h))
+    far_bodies_below = int(np.sum((sup - body_bot) > 0.14 * box_h))
+    if far_bodies_above > 1 or far_bodies_below > 1:
+        return None
+    if float(np.max(body_top) - res) / box_h > 0.22 or float(sup - np.min(body_bot)) / box_h > 0.22:
         return None
 
-    # 5. Overall Close Regression Flatness (kills sloping flags/channels relative to box height)
+    # 2. Controlled Rejection Wicks (allows brief fakeout wicks, rejects chaotic spikes)
+    excess_wick_bars = int(np.sum((highs > res + 0.25 * box_h) | (lows < sup - 0.25 * box_h)))
+    if excess_wick_bars > max(2, int(win_len * 0.04)):
+        return None
+    if float(np.max(highs) - res) / box_h > 0.55 or float(sup - np.min(lows)) / box_h > 0.55:
+        return None
+
+    # 3. Candle Smoothness (kills choppy high-gap bars relative to box height)
+    real_mask = highs > lows
+    if int(np.sum(real_mask)) < win_len * 0.78:
+        return None
+    bar_ranges = (highs[real_mask] - lows[real_mask]) / box_h
+    if float(np.median(bar_ranges)) > 0.28 or float(np.percentile(bar_ranges, 92)) > 0.55:
+        return None
+
+    # 4. Range Utilization & Midline Oscillation
+    if (float(np.std(closes)) / box_h) < 0.195:
+        return None
+    mid_px = 0.5 * (res + sup)
+    above_mid = closes > mid_px
+    mid_crossings = int(np.sum(above_mid[1:] != above_mid[:-1]))
+    if mid_crossings < 4:
+        return None
+
+    # 5. Overall Flatness & Temporal Symmetry (kills trends, wedges, L-shapes)
     x_all = np.arange(win_len)
     close_slope = float(np.polyfit(x_all, closes, 1)[0])
     close_drift_ratio = abs(close_slope * win_len) / box_h
-    if close_drift_ratio > 0.20:
+    if close_drift_ratio > 0.18:
         return None
 
-    # 6. Structural Swing Pivots with Tight 15% Edge Touch Zones
-    k = cfg["pivot_k"]
-    min_gap = cfg["min_swing_bars"]
-    zone_tol = box_h * 0.15
-
-    raw_touches = []
-    for i in range(k, win_len - k):
-        is_pivot_high = highs[i] == np.max(highs[i - k : i + k + 1])
-        is_pivot_low = lows[i] == np.min(lows[i - k : i + k + 1])
-        if is_pivot_high and highs[i] >= res - zone_tol:
-            raw_touches.append(("R", i, float(highs[i])))
-        if is_pivot_low and lows[i] <= sup + zone_tol:
-            raw_touches.append(("S", i, float(lows[i])))
-
-    if len(raw_touches) < 4:
+    mid_idx = win_len // 2
+    half_mean_shift = abs(float(np.mean(closes[:mid_idx])) - float(np.mean(closes[mid_idx:]))) / box_h
+    if half_mean_shift > 0.22:
         return None
 
-    # Collapse consecutive same-side hits & enforce real multi-bar swing spacing
-    alt = []
-    for side, idx, price in raw_touches:
-        if not alt:
-            alt.append((side, idx, price))
-        elif alt[-1][0] == side:
-            prev_side, prev_idx, prev_price = alt[-1]
-            if (side == "R" and price > prev_price) or (side == "S" and price < prev_price):
-                alt[-1] = (side, idx, price)
-        else:
-            if (idx - alt[-1][1]) >= min_gap:
-                alt.append((side, idx, price))
+    h1_highs = highs[:mid_idx][real_mask[:mid_idx]]
+    h1_lows = lows[:mid_idx][real_mask[:mid_idx]]
+    h2_highs = highs[mid_idx:][real_mask[mid_idx:]]
+    h2_lows = lows[mid_idx:][real_mask[mid_idx:]]
+    if len(h1_highs) < 5 or len(h2_highs) < 5:
+        return None
 
-    if len(alt) < 4:
+    h1_span = (float(np.percentile(h1_highs, 95)) - float(np.percentile(h1_lows, 5))) / box_h
+    h2_span = (float(np.percentile(h2_highs, 95)) - float(np.percentile(h2_lows, 5))) / box_h
+    if h1_span < 0.68 or h2_span < 0.68:
+        return None
+
+    if float(np.max(h1_highs)) < res - 0.25 * box_h or float(np.min(h1_lows)) > sup + 0.25 * box_h:
+        return None
+    if float(np.max(h2_highs)) < res - 0.25 * box_h or float(np.min(h2_lows)) > sup + 0.25 * box_h:
+        return None
+
+    # 6. Alternating Swing Touches & Non-Extrapolated Horizontal Edge Stability
+    alt = extract_valid_touches(
+        highs, lows, res, sup, box_h, cfg["min_swing_bars"], prior_highs, prior_lows
+    )
+    if len(alt) < cfg["min_touches"]:
         return None
 
     r_pts = [(idx, p) for s, idx, p in alt if s == "R"]
@@ -480,56 +577,65 @@ def score_channel_window(full_df, win_len, tf):
     if len(r_pts) < 2 or len(s_pts) < 2:
         return None
 
-    # 7. Full-Box Span & Left/Right Symmetry Check
-    if alt[0][1] > win_len * 0.35 or alt[-1][1] < win_len * 0.65:
+    if alt[0][1] > win_len * 0.28 or alt[-1][1] < win_len * 0.68:
         return None
-    mid = win_len / 2.0
-    left_sides = {s for s, idx, _ in alt if idx < mid}
-    right_sides = {s for s, idx, _ in alt if idx >= mid}
-    if not ({"R", "S"}.issubset(left_sides) and {"R", "S"}.issubset(right_sides)):
+    if max(idx for idx, _ in r_pts) < mid_idx * 0.85 or max(idx for idx, _ in s_pts) < mid_idx * 0.85:
         return None
 
-    # 8. Parallel & Flat Resistance/Support Trendlines (Strictly Proportional to Box Height)
-    r_slope = float(np.polyfit([x for x, _ in r_pts], [y for _, y in r_pts], 1)[0])
-    s_slope = float(np.polyfit([x for x, _ in s_pts], [y for _, y in s_pts], 1)[0])
+    def edge_drift(pts):
+        xs = np.array([x for x, _ in pts], dtype=float)
+        ys = np.array([y for _, y in pts], dtype=float)
+        span = xs[-1] - xs[0]
+        if span <= 0:
+            return 0.0
+        slope = float(np.polyfit(xs, ys, 1)[0])
+        return abs(slope * span) / box_h
 
-    r_drift_ratio = abs(r_slope * win_len) / box_h
-    s_drift_ratio = abs(s_slope * win_len) / box_h
-    div_ratio = abs((r_slope - s_slope) * win_len) / box_h
-
-    if r_drift_ratio > 0.18 or s_drift_ratio > 0.18:
+    r_drift = edge_drift(r_pts)
+    s_drift = edge_drift(s_pts)
+    if r_drift > (0.25 if len(r_pts) >= 3 else 0.28):
         return None
-    if div_ratio > 0.15:
+    if s_drift > (0.25 if len(s_pts) >= 3 else 0.28):
         return None
 
-    # --- 100-Point V2 Textbook Quality Score ---
-    # 1. Alternating Multi-Bar Touches (30 pts)
-    touch_score = min(30.0, 18.0 + (len(alt) - 4) * 4.0)
+    top_shift = abs(float(np.percentile(body_top[mid_idx:], 95)) - float(np.percentile(body_top[:mid_idx], 95))) / box_h
+    bot_shift = abs(float(np.percentile(body_bot[mid_idx:], 5)) - float(np.percentile(body_bot[:mid_idx], 5))) / box_h
+    if top_shift > 0.22 or bot_shift > 0.22:
+        return None
 
-    # 2. True Horizontal Flatness & Parallelism (25 pts)
-    avg_flat_err = (r_drift_ratio + s_drift_ratio + close_drift_ratio) / 3.0
-    flat_score = max(0.0, 25.0 * (1.0 - avg_flat_err / 0.19))
+    r_err = float(np.mean([(res - p) / box_h if p < res else 0.35 * (p - res) / box_h for _, p in r_pts]))
+    s_err = float(np.mean([(p - sup) / box_h if p > sup else 0.35 * (sup - p) / box_h for _, p in s_pts]))
+    touch_precision = max(0.0, 1.0 - (r_err + s_err) / 0.22)
 
-    # 3. Box Purity (20 pts)
-    purity_score = max(0.0, min(20.0, ((purity - 0.94) / 0.06) * 20.0))
-
-    # 4. Volume Dry-Up (15 pts)
-    box_vols = clean_volume_series(full_df.iloc[-win_len:], tf)
+    # 7. Volume Dry-Up & Prior Trend Context
+    box_vols = clean_volume_series(win, tf)
     prior_vols = clean_volume_series(prior, tf)
     avg_box_vol = float(box_vols.mean()) if len(box_vols) > 0 else 1.0
     avg_prior_vol = float(prior_vols.mean()) if len(prior_vols) > 0 else avg_box_vol
     vol_ratio = avg_box_vol / avg_prior_vol if avg_prior_vol > 0 else 1.0
-    vol_score = max(0.0, min(15.0, ((1.10 - vol_ratio) / 0.45) * 15.0))
 
-    # 5. Structural Duration + Prior Trend Context (10 pts)
-    dur_ratio = (win_len - cfg["windows"][0]) / max(1, (cfg["windows"][-1] - cfg["windows"][0]))
-    dur_score = 5.0 * dur_ratio
     prior_start = float(prior["Close"].iloc[0])
     prior_end = float(prior["Close"].iloc[-1])
-    prior_move_pct = (abs(prior_end - prior_start) / prior_start * 100.0) if prior_start > 0 else 0.0
-    trend_score = min(5.0, (prior_move_pct / cfg["prior_move_ref"]) * 5.0)
+    prior_high = float(prior["High"].max())
+    prior_low = float(prior["Low"].min())
+    prior_move_pct = max(
+        (abs(prior_end - prior_start) / prior_start * 100.0) if prior_start > 0 else 0.0,
+        ((prior_high - prior_low) / prior_low * 100.0) if prior_low > 0 else 0.0,
+    )
 
-    total_score = round(touch_score + flat_score + purity_score + vol_score + dur_score + trend_score, 1)
+    # --- 100-Point V3 Geometry-First Textbook Quality Score ---
+    swing_score = min(30.0, 20.0 + (len(alt) - 5) * 3.5)
+    flat_err = (r_drift + s_drift + close_drift_ratio + half_mean_shift + top_shift + bot_shift) / 6.0
+    flat_score = max(0.0, 28.0 * (1.0 - flat_err / 0.18))
+    purity_score = max(0.0, min(14.0, ((purity - 0.96) / 0.04) * 14.0))
+    precision_score = 13.0 * touch_precision
+    dur_score = 5.0 * min(1.0, (win_len - cfg["min_bars"]) / max(1, cfg["dur_sat_bars"] - cfg["min_bars"]))
+    vol_score = max(0.0, min(5.0, ((1.15 - vol_ratio) / 0.50) * 5.0))
+    trend_score = min(5.0, (prior_move_pct / cfg["prior_move_ref"]) * 3.0)
+
+    total_score = round(
+        swing_score + flat_score + purity_score + precision_score + dur_score + vol_score + trend_score, 1
+    )
     if total_score < cfg["min_score"]:
         return None
 
@@ -546,7 +652,7 @@ def score_channel_window(full_df, win_len, tf):
         "height_pct": round(height_pct, 2),
         "bars": win_len,
         "touches": len(alt),
-        "score": total_score,
+        "score": float(total_score),
         "avg_vol": round(avg_box_vol, 2),
         "dist_res_pct": dist_res_pct,
         "dist_sup_pct": dist_sup_pct,
@@ -556,11 +662,15 @@ def score_channel_window(full_df, win_len, tf):
 
 
 def detect_best_channel(df, tf):
+    cfg = TF_CONFIG[tf]
     best = None
-    for w in TF_CONFIG[tf]["windows"]:
-        res = score_channel_window(df, w, tf)
-        if res and (best is None or res["score"] > best["score"]):
-            best = res
+    seen_w = set()
+    for w in range(cfg["min_bars"], cfg["max_bars"] + 1, cfg["window_step"]):
+        res = score_channel_window(df, w, tf, trim_start=True)
+        if res and res["bars"] not in seen_w:
+            seen_w.add(res["bars"])
+            if best is None or res["score"] > best["score"]:
+                best = res
     return best
 
 
@@ -627,19 +737,21 @@ def capture_channel_chart(page, tv_symbol, tf):
         'button[aria-label="Close dialog"]',
         'button:has-text("Accept all")',
         'button[aria-label="Close"]',
+        'button:has-text("Got it")',
     ]:
         try:
-            page.locator(selector).click(timeout=1500)
+            loc = page.locator(selector)
+            if loc.count() > 0:
+                loc.first.click(timeout=1500)
         except Exception:
             pass
 
-    # Clean zoom: click 1M (for 1H) or 5D (for 15m), then restore exact interval WITHOUT zooming out
+    # Focus canvas and reset view (Alt+R) so TradingView frames the channel without 1M/3M zoom-out
+    page.mouse.click(720, 405)
+    page.wait_for_timeout(500)
     try:
-        page.get_by_text(tv_range, exact=True).click(timeout=3000)
-        page.wait_for_timeout(1500)
-        page.keyboard.type(tv_interval, delay=100)
-        page.keyboard.press("Enter")
-        page.wait_for_timeout(2500)
+        page.keyboard.press("Alt+r")
+        page.wait_for_timeout(1200)
     except Exception:
         pass
 
@@ -896,7 +1008,7 @@ def run_scan():
     for key in expired_keys:
         del history[key]
 
-    if new_full_alerts:
+    if new_full_alerts and DISCORD_WATCHLIST_WEBHOOK:
         print(f"\n[!] Initializing Visual Engine for {len(new_full_alerts)} Day 1 channel chart(s)...")
         with sync_playwright() as p:
             browser = p.chromium.launch(
@@ -939,14 +1051,17 @@ def run_scan():
 
             browser.close()
     else:
-        print("\n[*] No Day 1 chart alerts needed. Skipping Playwright visual engine.")
+        if new_full_alerts and not DISCORD_WATCHLIST_WEBHOOK:
+            print(f"\n[*] DISCORD_WATCHLIST_WEBHOOK not set. Skipping Visual Engine for {len(new_full_alerts)} Day 1 chart(s).")
+        else:
+            print("\n[*] No Day 1 chart alerts needed. Skipping Playwright visual engine.")
 
     for tf in ["1h", "15m"]:
         if radar_by_tf[tf]:
             send_daily_radar_to_discord(radar_by_tf[tf], tf)
 
     if not all_qualified:
-        print("\n0 channels met strict V2 textbook criteria today. Silent exit (no Discord post).")
+        print("\n0 channels met strict V3 textbook criteria today. Silent exit (no Discord post).")
 
     save_watchlist(all_qualified)
     save_alert_history(history)
