@@ -2,6 +2,15 @@ name: Channel Watchlist Scanner (1H & 15m)
 
 on:
   workflow_dispatch: # Manual trigger now; cron-job.org API trigger later
+    inputs:
+      bypass_guards:
+        description: 'Bypass weekend & holiday guards (for manual testing)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: write
@@ -33,6 +42,7 @@ jobs:
           DISCORD_BUG_WEBHOOK: ${{ secrets.DISCORD_BUG_WEBHOOK }}
           TV_USERNAME: ${{ secrets.TV_USERNAME }}
           TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+          BYPASS_GUARDS: ${{ inputs.bypass_guards || 'false' }}
         run: python scanner.py
 
       - name: Commit Auto-Generated Watchlist & History
