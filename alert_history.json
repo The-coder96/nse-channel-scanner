@@ -1,15 +1,4 @@
 {
-    "NSE:NYKAA|1h": {
-        "symbol": "NYKAA",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-07",
-        "last_seen_date": "2026-12-07",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 367.3,
-        "support": 352.0
-    },
     "NSE:MARUTI|15m": {
         "symbol": "MARUTI",
         "timeframe": "15m",
