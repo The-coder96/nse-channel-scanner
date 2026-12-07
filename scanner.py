@@ -10,7 +10,7 @@ NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTBOOK EDITION 
    - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
    - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
 4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
-   - Day 1: Logs into TradingView via Playwright and sends properly framed native PNG chart.
+   - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
    - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
 5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
 """
@@ -25,11 +25,15 @@ import traceback
 import warnings
 from datetime import datetime, timedelta, timezone
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
+import mplfinance as mpf
 import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-from playwright.sync_api import sync_playwright
 
 try:
     import exchange_calendars as xcals
@@ -129,8 +133,6 @@ TF_CONFIG = {
 # ==============================================================================
 DISCORD_WATCHLIST_WEBHOOK = os.environ.get("DISCORD_WATCHLIST_WEBHOOK", "").strip()
 DISCORD_BUG_WEBHOOK = os.environ.get("DISCORD_BUG_WEBHOOK", "").strip()
-TV_USERNAME = os.environ.get("TV_USERNAME", "").strip()
-TV_PASSWORD = os.environ.get("TV_PASSWORD", "").strip()
 
 
 # ==============================================================================
@@ -328,6 +330,7 @@ def save_watchlist(qualified_items):
             "dist_sup_pct": q["dist_sup_pct"],
             "nearest_edge_pct": q["nearest_edge_pct"],
             "nearest_edge": q["nearest_edge"],
+            "box_start_ts": q.get("box_start_ts", ""),
         })
 
     with open(WATCHLIST_FILE, "w", encoding="utf-8") as f:
@@ -708,133 +711,191 @@ def detect_best_channel(df, tf):
 
 
 # ==============================================================================
-# PLAYWRIGHT VISUAL ENGINE (USER'S LOGIN + FIXED 1M / 5D ZOOM FRAMING)
+# PURE PYTHON DARK-THEME VISUAL ENGINE (MPLFINANCE + EXACT S/R CHANNEL OVERLAY)
 # ==============================================================================
-def automate_tv_login(page):
-    if not TV_USERNAME or not TV_PASSWORD:
-        print("[*] TV_USERNAME/TV_PASSWORD not set. Continuing without login.")
-        return
-
-    print("🔑 Attempting live TradingView login via human-emulation...")
-    try:
-        page.goto("https://www.tradingview.com/", timeout=60000)
-        page.wait_for_timeout(4000)
-
-        page.locator(".tv-header__user-menu-button--anonymous").click(timeout=10000)
-        page.wait_for_timeout(1500)
-
-        page.locator('button[data-name="header-user-menu-sign-in"]').click(timeout=10000)
-        page.wait_for_timeout(3000)
-
+def _resolve_box_start_index(df, sub, item, tf):
+    bars = max(1, int(item.get("bars", 60)))
+    box_start_ts = item.get("box_start_ts")
+    if box_start_ts:
         try:
-            page.locator('span:has-text("Email")').first.click(timeout=5000)
-            page.wait_for_timeout(2000)
+            ts = pd.Timestamp(box_start_ts)
+            if sub.index.tz is not None and ts.tzinfo is None:
+                ts = ts.tz_localize(sub.index.tz)
+            elif sub.index.tz is None and ts.tzinfo is not None:
+                ts = ts.tz_localize(None)
+            bs = int(sub.index.searchsorted(ts))
+            return max(0, min(len(sub) - 2, bs))
+        except Exception:
+            pass
+    return max(0, min(len(sub) - 2, len(sub) - bars))
+
+
+def render_channel_chart(df, item, output_path=None, breakout_direction=None):
+    """Render a TradingView-style dark candlestick + volume PNG chart with S/R channel overlay."""
+    if df is None or df.empty:
+        return None
+
+    tf = item.get("timeframe", "15m")
+    symbol = item.get("symbol") or item.get("tv_symbol", "").replace("NSE:", "")
+    tv_symbol = item.get("tv_symbol", f"NSE:{symbol}")
+    sup = float(item["support"])
+    res = float(item["resistance"])
+    bars = max(1, int(item.get("bars", 60)))
+    score = item.get("score", "N/A")
+
+    if output_path is None:
+        output_path = f"{tv_symbol.replace(':', '_')}_{tf}.png"
+
+    min_ctx = bars + 45
+    box_start_ts = item.get("box_start_ts")
+    if box_start_ts:
+        try:
+            ts = pd.Timestamp(box_start_ts)
+            if df.index.tz is not None and ts.tzinfo is None:
+                ts = ts.tz_localize(df.index.tz)
+            elif df.index.tz is None and ts.tzinfo is not None:
+                ts = ts.tz_localize(None)
+            full_bs = int(df.index.searchsorted(ts))
+            min_ctx = max(min_ctx, (len(df) - full_bs) + 45)
         except Exception:
             pass
 
-        user_input = page.locator('input[name="id_username"]')
-        user_input.click()
-        page.wait_for_timeout(400)
-        user_input.press_sequentially(TV_USERNAME, delay=120)
-        page.wait_for_timeout(800)
+    ctx = min(len(df), max(min_ctx, 175 if tf == "15m" else 160), 260)
+    sub = df.iloc[-ctx:].copy()
+    n_sub = len(sub)
+    if n_sub < 2:
+        return None
 
-        pass_input = page.locator('input[name="id_password"]')
-        pass_input.click()
-        page.wait_for_timeout(400)
-        pass_input.press_sequentially(TV_PASSWORD, delay=120)
-        page.wait_for_timeout(1000)
+    bs = _resolve_box_start_index(df, sub, item, tf)
 
-        pass_input.press("Enter")
-        page.wait_for_timeout(12000)
-        print("✅ Login sequence completed.")
-    except Exception as e:
-        error_details = traceback.format_exc()
-        print(f"⚠️ Login sequence failed: {e}")
-        send_error_to_discord(error_details, context="Scanner TV Login")
+    bg = "#131722"
+    fg = "#d1d4dc"
+    grid = "#1e222d"
+    up_c, dn_c = "#26a69a", "#ef5350"
+    vol_up, vol_dn = "#1b4d4a", "#5c272b"
+    res_c, sup_c = "#ef5350", "#26a69a"
 
+    mc = mpf.make_marketcolors(
+        up=up_c,
+        down=dn_c,
+        edge={"up": up_c, "down": dn_c},
+        wick={"up": up_c, "down": dn_c},
+        volume={"up": vol_up, "down": vol_dn},
+    )
+    style = mpf.make_mpf_style(
+        marketcolors=mc,
+        facecolor=bg,
+        figcolor=bg,
+        edgecolor=grid,
+        gridcolor=grid,
+        gridstyle="-",
+        y_on_right=True,
+        rc={
+            "axes.labelcolor": fg,
+            "xtick.color": fg,
+            "ytick.color": fg,
+            "text.color": fg,
+        },
+    )
 
-def capture_channel_chart(page, tv_symbol, tf):
-    cfg = TF_CONFIG[tf]
-    tv_interval = cfg["tv_interval"]
-    tv_range = cfg["tv_range"]
+    res_series = [np.nan] * bs + [res] * (n_sub - bs)
+    sup_series = [np.nan] * bs + [sup] * (n_sub - bs)
+    apds = [
+        mpf.make_addplot(res_series, color=res_c, width=1.8),
+        mpf.make_addplot(sup_series, color=sup_c, width=1.8),
+    ]
 
-    print(f"📸 Generating {tf.upper()} chart snapshot for {tv_symbol}...")
-    formatted_symbol = tv_symbol.replace(":", "%3A")
-    url = f"https://www.tradingview.com/chart/?symbol={formatted_symbol}&interval={tv_interval}&theme=light"
-    screenshot_path = f"{tv_symbol.replace(':', '_')}_{tf}.png"
+    last_c = float(sub["Close"].iloc[-1])
+    height_pct = ((res - sup) / sup * 100.0) if sup > 0 else float(item.get("height_pct", 0.0))
+    status_tag = ""
+    if breakout_direction == "UPSIDE":
+        status_tag = "BREAKOUT UP  |  "
+    elif breakout_direction == "DOWNSIDE":
+        status_tag = "BREAKDOWN  |  "
 
-    page.goto(url, timeout=60000)
-    page.wait_for_timeout(6000)
+    title = (
+        f"{tv_symbol} · {tf.upper()}  |  {status_tag}Score {score}/100  |  "
+        f"Box: ₹{sup:,.2f} – ₹{res:,.2f} ({height_pct:.2f}%)  |  Close: ₹{last_c:,.2f}"
+    )
 
-    for selector in [
-        'button[aria-label="Close dialog"]',
-        'button:has-text("Accept all")',
-        'button[aria-label="Close"]',
-        'button:has-text("Got it")',
-    ]:
-        try:
-            loc = page.locator(selector)
-            if loc.count() > 0:
-                loc.first.click(timeout=1500)
-        except Exception:
-            pass
+    fig, axes = mpf.plot(
+        sub,
+        type="candle",
+        style=style,
+        addplot=apds,
+        volume=True,
+        panel_ratios=(4.5, 1.0),
+        figsize=(13, 6.8),
+        returnfig=True,
+        fill_between=dict(y1=sup, y2=res, where=np.arange(n_sub) >= bs, color="#ffffff", alpha=0.06),
+        datetime_format="%d %b %H:%M",
+        xrotation=0,
+    )
 
-    # Focus canvas and reset view (Alt+R) so TradingView frames the channel without 1M/3M zoom-out
-    page.mouse.click(720, 405)
-    page.wait_for_timeout(500)
-    try:
-        page.keyboard.press("Alt+r")
-        page.wait_for_timeout(1200)
-    except Exception:
-        pass
+    ax_price = axes[0]
+    ax_vol = axes[2]
+    ax_price.set_title(title, loc="left", fontsize=11.0, fontweight="bold", color=fg, pad=10)
+    ax_price.plot([bs, bs], [sup, res], linestyle="--", linewidth=1.0, color="#9598a1", alpha=0.55)
 
-    page.mouse.click(720, 405)
-    page.wait_for_timeout(800)
-    native_success = False
+    last_col = up_c if last_c >= float(sub["Open"].iloc[-1]) else dn_c
+    ax_price.axhline(last_c, color=last_col, linestyle=":", linewidth=1.0, alpha=0.8)
 
-    # Tier 1: Native Ctrl+Alt+S snapshot download
-    try:
-        with page.expect_download(timeout=6000) as download_info:
-            page.keyboard.down("Control")
-            page.keyboard.down("Alt")
-            page.keyboard.press("s")
-            page.keyboard.up("Alt")
-            page.keyboard.up("Control")
-        download_info.value.save_as(screenshot_path)
-        native_success = True
-    except Exception:
-        pass
+    box_span = max(res - sup, last_c * 0.005)
+    if breakout_direction == "UPSIDE":
+        marker_y = float(sub["Low"].iloc[-1]) - 0.14 * box_span
+        ax_price.plot(
+            n_sub - 1,
+            marker_y,
+            marker="^",
+            markersize=11,
+            color=up_c,
+            markeredgecolor=bg,
+            markeredgewidth=0.8,
+            zorder=7,
+        )
+        ymin, ymax = ax_price.get_ylim()
+        ax_price.set_ylim(min(ymin, marker_y - 0.12 * box_span), max(ymax, float(sub["High"].iloc[-1]) + 0.12 * box_span))
+    elif breakout_direction == "DOWNSIDE":
+        marker_y = float(sub["High"].iloc[-1]) + 0.14 * box_span
+        ax_price.plot(
+            n_sub - 1,
+            marker_y,
+            marker="v",
+            markersize=11,
+            color=dn_c,
+            markeredgecolor=bg,
+            markeredgewidth=0.8,
+            zorder=7,
+        )
+        ymin, ymax = ax_price.get_ylim()
+        ax_price.set_ylim(min(ymin, float(sub["Low"].iloc[-1]) - 0.12 * box_span), max(ymax, marker_y + 0.12 * box_span))
 
-    # Tier 2: Header Camera icon fallback
-    if not native_success:
-        try:
-            camera_btn = page.locator(
-                'button[id="header-toolbar-screenshot"], [data-name="header-toolbar-screenshot"]'
-            ).first
-            camera_btn.click(timeout=5000)
-            page.wait_for_selector('[data-name="save-chart-image"]', state="visible", timeout=3000)
-            with page.expect_download(timeout=6000) as download_info:
-                page.locator('[data-name="save-chart-image"]').click()
-            download_info.value.save_as(screenshot_path)
-            native_success = True
-        except Exception:
-            pass
+    ax_price.set_xlim(-0.8, n_sub - 1 + max(2.0, n_sub * 0.02))
 
-    # Tier 3: Clean DOM toolbar-hide fallback
-    if not native_success:
-        try:
-            page.evaluate("""
-                const leftBar = document.querySelector('[class*="layout__area--left"]'); if (leftBar) leftBar.style.display = 'none';
-                const topBar = document.querySelector('[class*="layout__area--top"]'); if (topBar) topBar.style.display = 'none';
-                const rightBar = document.querySelector('[class*="layout__area--right"]'); if (rightBar) rightBar.style.display = 'none';
-                const bottomWidget = document.querySelector('[data-name="bottom-widget-bar"]'); if (bottomWidget) bottomWidget.style.display = 'none';
-            """)
-            page.wait_for_timeout(800)
-        except Exception:
-            pass
-        page.screenshot(path=screenshot_path)
+    trans = ax_price.get_yaxis_transform()
+    for price, col, prefix in [(res, res_c, "R "), (sup, sup_c, "S "), (last_c, last_col, "")]:
+        ax_price.text(
+            1.005,
+            price,
+            f" {prefix}{price:,.2f} ",
+            transform=trans,
+            va="center",
+            ha="left",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#ffffff",
+            bbox=dict(boxstyle="round,pad=0.22", facecolor=col, edgecolor="none"),
+            clip_on=False,
+        )
 
-    return screenshot_path
+    ax_vol.set_ylabel("")
+    ax_vol.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v/1e3:.0f}K" if v < 1e6 else f"{v/1e6:.1f}M"))
+    ax_price.set_ylabel("")
+
+    print(f"📸 Rendering dark-theme {tf.upper()} chart for {tv_symbol}...")
+    fig.savefig(output_path, dpi=130, bbox_inches="tight", facecolor=bg)
+    plt.close(fig)
+    return output_path
 
 
 # ==============================================================================
@@ -858,7 +919,7 @@ def send_day1_chart_to_discord(q, image_path):
         f"• Resistance Zone: ₹{q['resistance']:,.2f} ({q['dist_res_pct']:.2f}% away)\n"
         f"• Support Zone: ₹{q['support']:,.2f} ({q['dist_sup_pct']:.2f}% away)\n"
         f"• Box Height: {q['height_pct']:.2f}% | Length: {q['bars']} bars | Alternating Touches: {q['touches']}\n\n"
-        f"**CHART**\n*Attached: {TF_CONFIG[tf]['label']} ({tf.upper()}) TradingView snapshot.*\n\n"
+        f"**CHART**\n*Attached: {TF_CONFIG[tf]['label']} ({tf.upper()}) dark-theme channel chart.*\n\n"
         f"📊 **Interactive Chart:** {tv_link}"
     )
 
@@ -950,11 +1011,13 @@ def run_scan():
     symbols = fetch_live_fno_symbols()
     history = load_alert_history()
     all_qualified = []
+    ohlcv_by_tf = {}
 
     for tf in ["1h", "15m"]:
         cfg = TF_CONFIG[tf]
         print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(symbols)} F&O stocks...")
         ohlcv_map = download_batch_ohlcv(symbols, tf, ist_now)
+        ohlcv_by_tf[tf] = ohlcv_map
         print(f"[Pass {tf.upper()}] Scoring {len(ohlcv_map)} valid datasets...")
 
         candidates = []
@@ -963,10 +1026,12 @@ def run_scan():
                 res = detect_best_channel(df, tf)
                 if res:
                     tv_sym = to_tv_symbol(sym)
+                    box_bars = min(len(df), int(res["bars"]))
                     res["symbol"] = sym
                     res["tv_symbol"] = tv_sym
                     res["yf_symbol"] = to_yf_symbol(sym)
                     res["key"] = f"{tv_sym}|{tf}"
+                    res["box_start_ts"] = df.index[-box_bars].isoformat()
                     candidates.append(res)
             except Exception as e:
                 print(f"[-] Scoring error for {sym} ({tf}): {e}")
@@ -1042,52 +1107,35 @@ def run_scan():
         del history[key]
 
     if new_full_alerts and DISCORD_WATCHLIST_WEBHOOK:
-        print(f"\n[!] Initializing Visual Engine for {len(new_full_alerts)} Day 1 channel chart(s)...")
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=["--no-sandbox", "--disable-dev-shm-usage"],
-            )
-            context = browser.new_context(
-                viewport={"width": 1440, "height": 810},
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                ),
-                accept_downloads=True,
-            )
-            page = context.new_page()
-            automate_tv_login(page)
-
-            for q in new_full_alerts:
-                try:
-                    img_path = capture_channel_chart(page, q["tv_symbol"], q["timeframe"])
-                    sent_ok = send_day1_chart_to_discord(q, img_path)
-                    if sent_ok:
-                        history[q["key"]] = {
-                            "symbol": q["symbol"],
-                            "timeframe": q["timeframe"],
-                            "first_alert_date": today_str,
-                            "last_seen_date": today_str,
-                            "days_in_zone": 1,
-                            "active": True,
-                            "reentered_today": False,
-                            "resistance": q["resistance"],
-                            "support": q["support"],
-                        }
-                except Exception as e:
-                    print(f"[-] Chart capture failed for {q['symbol']} ({q['timeframe']}): {e}")
-                    send_error_to_discord(
-                        traceback.format_exc(),
-                        context=f"Channel Chart Snapshot ({q['symbol']} {q['timeframe']})",
-                    )
-
-            browser.close()
+        print(f"\n[!] Rendering pure Python dark-theme charts for {len(new_full_alerts)} Day 1 channel(s)...")
+        for q in new_full_alerts:
+            try:
+                df_chart = ohlcv_by_tf.get(q["timeframe"], {}).get(q["symbol"])
+                img_path = render_channel_chart(df_chart, q)
+                sent_ok = send_day1_chart_to_discord(q, img_path)
+                if sent_ok:
+                    history[q["key"]] = {
+                        "symbol": q["symbol"],
+                        "timeframe": q["timeframe"],
+                        "first_alert_date": today_str,
+                        "last_seen_date": today_str,
+                        "days_in_zone": 1,
+                        "active": True,
+                        "reentered_today": False,
+                        "resistance": q["resistance"],
+                        "support": q["support"],
+                    }
+            except Exception as e:
+                print(f"[-] Chart render failed for {q['symbol']} ({q['timeframe']}): {e}")
+                send_error_to_discord(
+                    traceback.format_exc(),
+                    context=f"Channel Chart Render ({q['symbol']} {q['timeframe']})",
+                )
     else:
         if new_full_alerts and not DISCORD_WATCHLIST_WEBHOOK:
-            print(f"\n[*] DISCORD_WATCHLIST_WEBHOOK not set. Skipping Visual Engine for {len(new_full_alerts)} Day 1 chart(s).")
+            print(f"\n[*] DISCORD_WATCHLIST_WEBHOOK not set. Skipping Discord delivery for {len(new_full_alerts)} Day 1 chart(s).")
         else:
-            print("\n[*] No Day 1 chart alerts needed. Skipping Playwright visual engine.")
+            print("\n[*] No Day 1 chart alerts needed.")
 
     for tf in ["1h", "15m"]:
         if radar_by_tf[tf]:
