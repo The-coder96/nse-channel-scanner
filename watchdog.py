@@ -165,10 +165,15 @@ def clear_from_alert_history(keys):
 def normalize_live_ohlcv(df, tf, ist_now):
     if df is None or df.empty:
         return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-
     needed = ["Open", "High", "Low", "Close", "Volume"]
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl0 = set(df.columns.get_level_values(0))
+        df.columns = (
+            df.columns.get_level_values(0)
+            if all(col in lvl0 for col in needed)
+            else df.columns.get_level_values(-1)
+        )
+
     if not all(col in df.columns for col in needed):
         return pd.DataFrame()
 
