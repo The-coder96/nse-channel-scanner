@@ -78,12 +78,19 @@ TF_CONFIG = {
         "max_bars": 150,
         "window_step": 3,
         "min_height_pct": 2.0,
-        "max_height_pct": 6.8,
+        "max_height_pct": 6.5,
         "min_swing_bars": 4,
-        "min_touches": 5,
-        "dur_sat_bars": 75,
+        "min_touches": 6,
+        "min_r_touches": 3,
+        "min_s_touches": 3,
+        "min_mid_cross": 6,
+        "dur_sat_bars": 80,
         "prior_bars": 35,
         "prior_move_ref": 5.0,
+        "min_precision": 0.42,
+        "max_gap_ratio": 0.55,
+        "max_big_gaps": 1,
+        "big_gap_thresh": 0.35,
         "tv_interval": "60",
         "tv_range": "1M",
         "max_results": 8,
@@ -93,16 +100,23 @@ TF_CONFIG = {
         "label": "15m Intraday",
         "period": "20d",
         "interval": "15m",
-        "min_bars": 55,
-        "max_bars": 185,
+        "min_bars": 80,
+        "max_bars": 225,
         "window_step": 5,
         "min_height_pct": 1.1,
         "max_height_pct": 3.8,
         "min_swing_bars": 5,
         "min_touches": 5,
-        "dur_sat_bars": 85,
+        "min_r_touches": 2,
+        "min_s_touches": 2,
+        "min_mid_cross": 10,
+        "dur_sat_bars": 125,
         "prior_bars": 40,
         "prior_move_ref": 2.0,
+        "min_precision": 0.42,
+        "max_gap_ratio": 0.78,
+        "max_big_gaps": 2,
+        "big_gap_thresh": 0.35,
         "tv_interval": "15",
         "tv_range": "5D",
         "max_results": 8,
@@ -273,7 +287,10 @@ def load_alert_history():
         return {}
     try:
         with open(ALERT_HISTORY_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            raw = f.read().strip()
+            if not raw:
+                return {}
+            data = json.loads(raw)
             return data if isinstance(data, dict) else {}
     except Exception:
         send_error_to_discord(traceback.format_exc(), context="Reading alert_history.json")
@@ -325,10 +342,15 @@ def save_watchlist(qualified_items):
 def normalize_ohlcv(df, tf, ist_now):
     if df is None or df.empty:
         return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-
     needed = ["Open", "High", "Low", "Close", "Volume"]
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl0 = set(df.columns.get_level_values(0))
+        df.columns = (
+            df.columns.get_level_values(0)
+            if all(col in lvl0 for col in needed)
+            else df.columns.get_level_values(-1)
+        )
+
     if not all(col in df.columns for col in needed):
         return pd.DataFrame()
 
@@ -519,12 +541,19 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
     if float(np.max(highs) - res) / box_h > 0.55 or float(sup - np.min(lows)) / box_h > 0.55:
         return None
 
-    # 3. Candle Smoothness (kills choppy high-gap bars relative to box height)
+    # 3. Candle Smoothness & Overnight Gap Continuity Guard
     real_mask = highs > lows
     if int(np.sum(real_mask)) < win_len * 0.78:
         return None
     bar_ranges = (highs[real_mask] - lows[real_mask]) / box_h
-    if float(np.median(bar_ranges)) > 0.28 or float(np.percentile(bar_ranges, 92)) > 0.55:
+    if float(np.median(bar_ranges)) > 0.27 or float(np.percentile(bar_ranges, 92)) > 0.52:
+        return None
+
+    gaps = np.abs(opens[1:] - closes[:-1]) / box_h
+    if float(np.max(gaps)) > cfg["max_gap_ratio"]:
+        return None
+    max_bg = 1 if (tf == "15m" and win_len < 130) else cfg["max_big_gaps"]
+    if int(np.sum(gaps > cfg["big_gap_thresh"])) > max_bg:
         return None
 
     # 4. Range Utilization & Midline Oscillation
@@ -533,7 +562,7 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
     mid_px = 0.5 * (res + sup)
     above_mid = closes > mid_px
     mid_crossings = int(np.sum(above_mid[1:] != above_mid[:-1]))
-    if mid_crossings < 4:
+    if mid_crossings < cfg["min_mid_cross"]:
         return None
 
     # 5. Overall Flatness & Temporal Symmetry (kills trends, wedges, L-shapes)
@@ -545,7 +574,7 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
 
     mid_idx = win_len // 2
     half_mean_shift = abs(float(np.mean(closes[:mid_idx])) - float(np.mean(closes[mid_idx:]))) / box_h
-    if half_mean_shift > 0.22:
+    if half_mean_shift > 0.20:
         return None
 
     h1_highs = highs[:mid_idx][real_mask[:mid_idx]]
@@ -560,9 +589,9 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
     if h1_span < 0.68 or h2_span < 0.68:
         return None
 
-    if float(np.max(h1_highs)) < res - 0.25 * box_h or float(np.min(h1_lows)) > sup + 0.25 * box_h:
+    if float(np.max(h1_highs)) < res - 0.24 * box_h or float(np.min(h1_lows)) > sup + 0.24 * box_h:
         return None
-    if float(np.max(h2_highs)) < res - 0.25 * box_h or float(np.min(h2_lows)) > sup + 0.25 * box_h:
+    if float(np.max(h2_highs)) < res - 0.24 * box_h or float(np.min(h2_lows)) > sup + 0.24 * box_h:
         return None
 
     # 6. Alternating Swing Touches & Non-Extrapolated Horizontal Edge Stability
@@ -574,12 +603,14 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
 
     r_pts = [(idx, p) for s, idx, p in alt if s == "R"]
     s_pts = [(idx, p) for s, idx, p in alt if s == "S"]
-    if len(r_pts) < 2 or len(s_pts) < 2:
+    if len(r_pts) < cfg["min_r_touches"] or len(s_pts) < cfg["min_s_touches"]:
         return None
 
-    if alt[0][1] > win_len * 0.28 or alt[-1][1] < win_len * 0.68:
+    if alt[0][1] > win_len * 0.25 or alt[-1][1] < win_len * 0.70:
         return None
-    if max(idx for idx, _ in r_pts) < mid_idx * 0.85 or max(idx for idx, _ in s_pts) < mid_idx * 0.85:
+    if min(idx for idx, _ in r_pts) > win_len * 0.36 or min(idx for idx, _ in s_pts) > win_len * 0.36:
+        return None
+    if max(idx for idx, _ in r_pts) < win_len * 0.53 or max(idx for idx, _ in s_pts) < win_len * 0.53:
         return None
 
     def edge_drift(pts):
@@ -606,6 +637,8 @@ def score_channel_window(full_df, win_len, tf, trim_start=True):
     r_err = float(np.mean([(res - p) / box_h if p < res else 0.35 * (p - res) / box_h for _, p in r_pts]))
     s_err = float(np.mean([(p - sup) / box_h if p > sup else 0.35 * (sup - p) / box_h for _, p in s_pts]))
     touch_precision = max(0.0, 1.0 - (r_err + s_err) / 0.22)
+    if touch_precision < cfg["min_precision"]:
+        return None
 
     # 7. Volume Dry-Up & Prior Trend Context
     box_vols = clean_volume_series(win, tf)
