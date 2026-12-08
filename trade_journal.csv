@@ -1,0 +1,1 @@
+trade_id,symbol,segment,timeframe,direction,resistance,support,height_pct,score,entry_ts,entry_price,vol_ratio,gap_tag,candle_strength,peak_price,peak_pct,max_drawdown_pct,exit_ts,exit_price,exit_reason,return_pct,bars_held,status
