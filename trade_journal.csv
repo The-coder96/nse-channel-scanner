@@ -1,1 +1,2 @@
 trade_id,symbol,segment,timeframe,direction,resistance,support,height_pct,score,entry_ts,entry_price,vol_ratio,gap_tag,candle_strength,peak_price,peak_pct,max_drawdown_pct,exit_ts,exit_price,exit_reason,return_pct,bars_held,status
+MARUTI|15m|20261208_0945,MARUTI,F&O,15m,UPSIDE,13689.25,13458.5,1.71,79.5,2026-12-08T09:45:00+05:30,13718.0,1.89,NONE,0.71,13718.0,0.0,0.0,,,,0.0,0,OPEN
