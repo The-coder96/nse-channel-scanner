@@ -4,24 +4,24 @@
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-07",
-        "last_seen_date": "2026-12-07",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-08",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
         "resistance": 1718.7,
-        "support": 1633.88
+        "support": 1634.75
     },
     "NSE:PARADEEP|1h": {
         "symbol": "PARADEEP",
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-07",
-        "last_seen_date": "2026-12-07",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-08",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 142.59,
-        "support": 136.24
+        "resistance": 142.56,
+        "support": 136.25
     },
     "NSE:MGL|15m": {
         "symbol": "MGL",
@@ -30,12 +30,50 @@
         "first_alert_date": "2026-12-07",
         "last_seen_date": "2026-12-07",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1096.0,
         "support": 1067.75
     },
     "_meta_eod_recap": {
-        "last_eod_recap_date": "2026-12-08"
+        "last_eod_recap_date": "2026-12-08",
+        "active": false,
+        "reentered_today": false
+    },
+    "NSE:POLYCAB|1h": {
+        "symbol": "POLYCAB",
+        "segment": "F&O",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-08",
+        "last_seen_date": "2026-12-08",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 7620.75,
+        "support": 7274.88
+    },
+    "NSE:BDL|15m": {
+        "symbol": "BDL",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-08",
+        "last_seen_date": "2026-12-08",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1140.93,
+        "support": 1118.7
+    },
+    "NSE:EMAMILTD|15m": {
+        "symbol": "EMAMILTD",
+        "segment": "Cash",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-08",
+        "last_seen_date": "2026-12-08",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 426.95,
+        "support": 413.28
     }
 }
