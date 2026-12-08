@@ -34,5 +34,8 @@
         "reentered_today": false,
         "resistance": 1096.0,
         "support": 1067.75
+    },
+    "_meta_eod_recap": {
+        "last_eod_recap_date": "2026-12-08"
     }
 }
