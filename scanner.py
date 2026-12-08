@@ -13,6 +13,7 @@ NSE NIFTY 500 + F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTB
 4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
   - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
   - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
+  - Breakouts (called by watchdog.py): Adds TradingView-style Long/Short 1:2 R:R position overlay.
 5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
 """
 
@@ -28,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 import matplotlib
 matplotlib.use("Agg")
+import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import mplfinance as mpf
@@ -803,7 +805,7 @@ def detect_best_channel(df, tf):
 
 
 # ==============================================================================
-# PURE PYTHON DARK-THEME VISUAL ENGINE (MPLFINANCE + EXACT S/R CHANNEL OVERLAY)
+# PURE PYTHON DARK-THEME VISUAL ENGINE (MPLFINANCE + S/R + LONG/SHORT OVERLAY)
 # ==============================================================================
 def _resolve_box_start_index(df, sub, item, tf):
     bars = max(1, int(item.get("bars", 60)))
@@ -822,8 +824,12 @@ def _resolve_box_start_index(df, sub, item, tf):
     return max(0, min(len(sub) - 2, len(sub) - bars))
 
 
-def render_channel_chart(df, item, output_path=None, breakout_direction=None):
-    """Render a TradingView-style dark candlestick + volume PNG chart with S/R channel overlay."""
+def render_channel_chart(df, item, output_path=None, breakout_direction=None, trade_plan=None):
+    """
+    Render a TradingView-style dark candlestick + volume PNG chart with S/R channel overlay.
+    When breakout_direction is 'UPSIDE' or 'DOWNSIDE', adds a Long/Short 1:2 R:R position box
+    (Target 1 = Entry +/- box_h, Stop Loss = Entry -/+ 0.5 * box_h).
+    """
     if df is None or df.empty:
         return None
 
@@ -866,6 +872,7 @@ def render_channel_chart(df, item, output_path=None, breakout_direction=None):
     up_c, dn_c = "#26a69a", "#ef5350"
     vol_up, vol_dn = "#1b4d4a", "#5c272b"
     res_c, sup_c = "#ef5350", "#26a69a"
+    entry_c = "#2962ff"
 
     mc = mpf.make_marketcolors(
         up=up_c,
@@ -898,17 +905,40 @@ def render_channel_chart(df, item, output_path=None, breakout_direction=None):
     ]
 
     last_c = float(sub["Close"].iloc[-1])
+    box_h = max(res - sup, last_c * 0.002)
     height_pct = ((res - sup) / sup * 100.0) if sup > 0 else float(item.get("height_pct", 0.0))
-    status_tag = ""
-    if breakout_direction == "UPSIDE":
-        status_tag = "BREAKOUT UP  |  "
-    elif breakout_direction == "DOWNSIDE":
-        status_tag = "BREAKDOWN  |  "
 
-    title = (
-        f"{tv_symbol} · {tf.upper()}  |  {status_tag}Score {score}/100  |  "
-        f"Box: ₹{sup:,.2f} – ₹{res:,.2f} ({height_pct:.2f}%)  |  Close: ₹{last_c:,.2f}"
-    )
+    is_breakout = breakout_direction in ("UPSIDE", "DOWNSIDE")
+    entry_px = last_c
+    t1_px = None
+    sl_px = None
+    t1_pct = 0.0
+    sl_pct = 0.0
+
+    if is_breakout:
+        entry_px = float(trade_plan["entry"]) if (trade_plan and "entry" in trade_plan) else last_c
+        if breakout_direction == "UPSIDE":
+            t1_px = float(trade_plan["target1"]) if (trade_plan and "target1" in trade_plan) else round(entry_px + box_h, 2)
+            sl_px = float(trade_plan["sl"]) if (trade_plan and "sl" in trade_plan) else round(entry_px - 0.5 * box_h, 2)
+            t1_pct = ((t1_px - entry_px) / entry_px) * 100.0 if entry_px > 0 else 0.0
+            sl_pct = ((entry_px - sl_px) / entry_px) * 100.0 if entry_px > 0 else 0.0
+            status_tag = "LONG BREAKOUT  |  "
+        else:
+            t1_px = float(trade_plan["target1"]) if (trade_plan and "target1" in trade_plan) else round(entry_px - box_h, 2)
+            sl_px = float(trade_plan["sl"]) if (trade_plan and "sl" in trade_plan) else round(entry_px + 0.5 * box_h, 2)
+            t1_pct = ((entry_px - t1_px) / entry_px) * 100.0 if entry_px > 0 else 0.0
+            sl_pct = ((sl_px - entry_px) / entry_px) * 100.0 if entry_px > 0 else 0.0
+            status_tag = "SHORT BREAKDOWN  |  "
+
+        title = (
+            f"{tv_symbol} · {tf.upper()}  |  {status_tag}Score {score}/100  |  "
+            f"Entry: ₹{entry_px:,.2f}  |  T1: ₹{t1_px:,.2f}  |  SL: ₹{sl_px:,.2f} (1:2)"
+        )
+    else:
+        title = (
+            f"{tv_symbol} · {tf.upper()}  |  Score {score}/100  |  "
+            f"Box: ₹{sup:,.2f} – ₹{res:,.2f} ({height_pct:.2f}%)  |  Close: ₹{last_c:,.2f}"
+        )
 
     fig, axes = mpf.plot(
         sub,
@@ -926,59 +956,176 @@ def render_channel_chart(df, item, output_path=None, breakout_direction=None):
 
     ax_price = axes[0]
     ax_vol = axes[2]
-    ax_price.set_title(title, loc="left", fontsize=11.0, fontweight="bold", color=fg, pad=10)
+    ax_price.set_title(title, loc="left", fontsize=10.8, fontweight="bold", color=fg, pad=10)
     ax_price.plot([bs, bs], [sup, res], linestyle="--", linewidth=1.0, color="#9598a1", alpha=0.55)
 
     last_col = up_c if last_c >= float(sub["Open"].iloc[-1]) else dn_c
-    ax_price.axhline(last_c, color=last_col, linestyle=":", linewidth=1.0, alpha=0.8)
-
     box_span = max(res - sup, last_c * 0.005)
-    if breakout_direction == "UPSIDE":
-        marker_y = float(sub["Low"].iloc[-1]) - 0.14 * box_span
-        ax_price.plot(
-            n_sub - 1,
-            marker_y,
-            marker="^",
-            markersize=11,
-            color=up_c,
-            markeredgecolor=bg,
-            markeredgewidth=0.8,
-            zorder=7,
-        )
-        ymin, ymax = ax_price.get_ylim()
-        ax_price.set_ylim(min(ymin, marker_y - 0.12 * box_span), max(ymax, float(sub["High"].iloc[-1]) + 0.12 * box_span))
-    elif breakout_direction == "DOWNSIDE":
-        marker_y = float(sub["High"].iloc[-1]) + 0.14 * box_span
-        ax_price.plot(
-            n_sub - 1,
-            marker_y,
-            marker="v",
-            markersize=11,
-            color=dn_c,
-            markeredgecolor=bg,
-            markeredgewidth=0.8,
-            zorder=7,
-        )
-        ymin, ymax = ax_price.get_ylim()
-        ax_price.set_ylim(min(ymin, float(sub["Low"].iloc[-1]) - 0.12 * box_span), max(ymax, marker_y + 0.12 * box_span))
-
-    ax_price.set_xlim(-0.8, n_sub - 1 + max(2.0, n_sub * 0.02))
-
     trans = ax_price.get_yaxis_transform()
-    for price, col, prefix in [(res, res_c, "R "), (sup, sup_c, "S "), (last_c, last_col, "")]:
-        ax_price.text(
-            1.005,
-            price,
-            f" {prefix}{price:,.2f} ",
-            transform=trans,
-            va="center",
-            ha="left",
-            fontsize=8.5,
-            fontweight="bold",
-            color="#ffffff",
-            bbox=dict(boxstyle="round,pad=0.22", facecolor=col, edgecolor="none"),
-            clip_on=False,
+
+    if is_breakout:
+        # Extend x-axis right to draw TradingView-style Long/Short position box cleanly
+        pad_bars = max(24, int(n_sub * 0.16))
+        pos_x0 = n_sub - 1
+        pos_w = max(18, int(pad_bars * 0.80))
+        pos_x1 = pos_x0 + pos_w
+        pos_xmid = pos_x0 + 0.5 * pos_w
+        x_lim_right = (n_sub - 1) + pad_bars
+
+        rew_y = entry_px if breakout_direction == "UPSIDE" else t1_px
+        rew_h = abs(t1_px - entry_px)
+        risk_y = sl_px if breakout_direction == "UPSIDE" else entry_px
+        risk_h = abs(entry_px - sl_px)
+
+        # Translucent green reward zone & red risk zone
+        ax_price.add_patch(
+            mpatches.Rectangle(
+                (pos_x0, rew_y),
+                pos_w,
+                rew_h,
+                facecolor=up_c,
+                alpha=0.22,
+                edgecolor=up_c,
+                linewidth=1.0,
+                zorder=4,
+            )
         )
+        ax_price.add_patch(
+            mpatches.Rectangle(
+                (pos_x0, risk_y),
+                pos_w,
+                risk_h,
+                facecolor=dn_c,
+                alpha=0.22,
+                edgecolor=dn_c,
+                linewidth=1.0,
+                zorder=4,
+            )
+        )
+
+        # Crisp Target 1, Entry, and Stop Loss guide lines extending to the right axis
+        ax_price.plot([pos_x0, x_lim_right], [t1_px, t1_px], color=up_c, linewidth=1.5, zorder=6)
+        ax_price.plot([pos_x0, x_lim_right], [sl_px, sl_px], color=dn_c, linewidth=1.5, zorder=6)
+        ax_price.plot([pos_x0, x_lim_right], [entry_px, entry_px], color=entry_c, linewidth=1.1, linestyle="--", zorder=6)
+
+        # Clean centered labels inside reward & risk zones
+        ax_price.text(
+            pos_xmid,
+            rew_y + 0.5 * rew_h,
+            f"Target 1\n+{t1_pct:.2f}% (1:2)",
+            ha="center",
+            va="center",
+            fontsize=8.2,
+            fontweight="bold",
+            color="#b2dfdb",
+            zorder=8,
+        )
+        ax_price.text(
+            pos_xmid,
+            risk_y + 0.5 * risk_h,
+            f"SL  -{sl_pct:.2f}%",
+            ha="center",
+            va="center",
+            fontsize=8.0,
+            fontweight="bold",
+            color="#ffcdd2",
+            zorder=8,
+        )
+
+        # Subtle inline R / S labels at the left start of the channel box
+        label_x = min(bs + 1.2, pos_x0 - 3)
+        ax_price.text(
+            label_x,
+            res + 0.05 * box_span,
+            f"R ₹{res:,.2f}",
+            ha="left",
+            va="bottom",
+            fontsize=7.8,
+            fontweight="bold",
+            color=res_c,
+            alpha=0.9,
+            zorder=7,
+        )
+        ax_price.text(
+            label_x,
+            sup - 0.05 * box_span,
+            f"S ₹{sup:,.2f}",
+            ha="left",
+            va="top",
+            fontsize=7.8,
+            fontweight="bold",
+            color=sup_c,
+            alpha=0.9,
+            zorder=7,
+        )
+
+        # Breakout directional arrow marker
+        if breakout_direction == "UPSIDE":
+            marker_y = float(sub["Low"].iloc[-1]) - 0.14 * box_span
+            ax_price.plot(
+                pos_x0,
+                marker_y,
+                marker="^",
+                markersize=10.5,
+                color=up_c,
+                markeredgecolor=bg,
+                markeredgewidth=0.8,
+                zorder=7,
+            )
+        else:
+            marker_y = float(sub["High"].iloc[-1]) + 0.14 * box_span
+            ax_price.plot(
+                pos_x0,
+                marker_y,
+                marker="v",
+                markersize=10.5,
+                color=dn_c,
+                markeredgecolor=bg,
+                markeredgewidth=0.8,
+                zorder=7,
+            )
+
+        # Ensure T1, SL, R, S, and arrow all fit cleanly with breathing room
+        ymin, ymax = ax_price.get_ylim()
+        pad_y = 0.22 * box_span
+        new_ymin = min(ymin, sl_px - pad_y, t1_px - pad_y, sup - pad_y, marker_y - 0.10 * box_span)
+        new_ymax = max(ymax, sl_px + pad_y, t1_px + pad_y, res + pad_y, marker_y + 0.10 * box_span)
+        ax_price.set_ylim(new_ymin, new_ymax)
+        ax_price.set_xlim(-0.8, x_lim_right)
+
+        # Right-axis price tags for T1, Entry, and SL (clean, non-overlapping)
+        for price, col, prefix in [(t1_px, up_c, "T1 "), (entry_px, entry_c, "E "), (sl_px, dn_c, "SL ")]:
+            ax_price.text(
+                1.005,
+                price,
+                f" {prefix}{price:,.2f} ",
+                transform=trans,
+                va="center",
+                ha="left",
+                fontsize=8.5,
+                fontweight="bold",
+                color="#ffffff",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor=col, edgecolor="none"),
+                clip_on=False,
+            )
+    else:
+        ax_price.axhline(last_c, color=last_col, linestyle=":", linewidth=1.0, alpha=0.8)
+        ax_price.set_xlim(-0.8, n_sub - 1 + max(2.0, n_sub * 0.02))
+
+        for price, col, prefix in [(res, res_c, "R "), (sup, sup_c, "S "), (last_c, last_col, "")]:
+            ax_price.text(
+                1.005,
+                price,
+                f" {prefix}{price:,.2f} ",
+                transform=trans,
+                va="center",
+                ha="left",
+                fontsize=8.5,
+                fontweight="bold",
+                color="#ffffff",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor=col, edgecolor="none"),
+                clip_on=False,
+            )
 
     ax_vol.set_ylabel("")
     ax_vol.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v/1e3:.0f}K" if v < 1e6 else f"{v/1e6:.1f}M"))
