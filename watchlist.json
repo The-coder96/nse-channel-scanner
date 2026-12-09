@@ -64,27 +64,5 @@
         "nearest_edge_pct": 0.15,
         "nearest_edge": "Resistance",
         "box_start_ts": "2026-11-23T14:15:00+05:30"
-    },
-    {
-        "key": "NSE:BDL|15m",
-        "symbol": "BDL",
-        "segment": "F&O",
-        "tv_symbol": "NSE:BDL",
-        "yf_symbol": "BDL.NS",
-        "timeframe": "15m",
-        "tv_interval": "15",
-        "resistance": 1140.93,
-        "support": 1118.7,
-        "current_price": 1129.8,
-        "height_pct": 1.99,
-        "bars": 125,
-        "touches": 9,
-        "score": 76.7,
-        "avg_vol": 34593.65,
-        "dist_res_pct": 0.99,
-        "dist_sup_pct": 0.98,
-        "nearest_edge_pct": 0.98,
-        "nearest_edge": "Support",
-        "box_start_ts": "2026-12-02T09:15:00+05:30"
     }
 ]
