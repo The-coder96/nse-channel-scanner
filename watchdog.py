@@ -781,7 +781,7 @@ def fetch_batch_candles(yf_tickers, tf, ist_now, period=None, chunk_size=50):
                     group_by="ticker",
                     auto_adjust=False,
                     progress=False,
-                    threads=True,
+                    threads=False,
                 )
                 if raw is not None and not raw.empty:
                     break
@@ -828,7 +828,7 @@ def fetch_batch_daily_candles(yf_tickers, period="1mo", chunk_size=50):
                     group_by="ticker",
                     auto_adjust=False,
                     progress=False,
-                    threads=True,
+                    threads=False,
                 )
                 if raw is not None and not raw.empty:
                     break
