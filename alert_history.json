@@ -52,18 +52,6 @@
         "resistance": 7630.5,
         "support": 7274.88
     },
-    "NSE:AIIL|1h": {
-        "symbol": "AIIL",
-        "segment": "Cash",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-09",
-        "last_seen_date": "2026-12-09",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 570.0,
-        "support": 545.04
-    },
     "NSE:GRAVITA|1h": {
         "symbol": "GRAVITA",
         "segment": "Cash",
