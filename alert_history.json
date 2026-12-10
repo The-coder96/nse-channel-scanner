@@ -4,12 +4,12 @@
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-07",
-        "last_seen_date": "2026-12-09",
-        "days_in_zone": 3,
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 4,
         "active": true,
         "reentered_today": false,
         "resistance": 1718.7,
-        "support": 1635.62
+        "support": 1636.5
     },
     "NSE:PARADEEP|1h": {
         "symbol": "PARADEEP",
@@ -45,11 +45,11 @@
         "segment": "F&O",
         "timeframe": "1h",
         "first_alert_date": "2026-12-08",
-        "last_seen_date": "2026-12-09",
-        "days_in_zone": 2,
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 3,
         "active": true,
         "reentered_today": false,
-        "resistance": 7630.5,
+        "resistance": 7627.25,
         "support": 7274.88
     },
     "NSE:GRAVITA|1h": {
@@ -57,11 +57,11 @@
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-09",
-        "last_seen_date": "2026-12-09",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 1509.98,
+        "resistance": 1510.0,
         "support": 1443.23
     },
     "NSE:UPL|1h": {
@@ -69,11 +69,47 @@
         "segment": "F&O",
         "timeframe": "1h",
         "first_alert_date": "2026-12-09",
-        "last_seen_date": "2026-12-09",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
         "resistance": 573.4,
-        "support": 543.6
+        "support": 544.66
+    },
+    "NSE:AFFLE|1h": {
+        "symbol": "AFFLE",
+        "segment": "Cash",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-10",
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1649.5,
+        "support": 1585.5
+    },
+    "NSE:LUPIN|15m": {
+        "symbol": "LUPIN",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-10",
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 2125.85,
+        "support": 2087.25
+    },
+    "NSE:LGEINDIA|15m": {
+        "symbol": "LGEINDIA",
+        "segment": "Cash",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-10",
+        "last_seen_date": "2026-12-10",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1773.45,
+        "support": 1727.7
     }
 }
