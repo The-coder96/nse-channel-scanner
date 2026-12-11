@@ -36,7 +36,7 @@
         "support": 1067.75
     },
     "_meta_eod_recap": {
-        "last_eod_recap_date": "2026-12-10",
+        "last_eod_recap_date": "2026-12-11",
         "active": false,
         "reentered_today": false
     },
@@ -63,30 +63,6 @@
         "reentered_today": false,
         "resistance": 1510.0,
         "support": 1443.23
-    },
-    "NSE:UPL|1h": {
-        "symbol": "UPL",
-        "segment": "F&O",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-09",
-        "last_seen_date": "2026-12-10",
-        "days_in_zone": 2,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 573.4,
-        "support": 544.66
-    },
-    "NSE:AFFLE|1h": {
-        "symbol": "AFFLE",
-        "segment": "Cash",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-10",
-        "last_seen_date": "2026-12-10",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 1649.5,
-        "support": 1585.5
     },
     "NSE:LUPIN|15m": {
         "symbol": "LUPIN",
