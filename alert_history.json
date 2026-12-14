@@ -4,8 +4,8 @@
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-07",
-        "last_seen_date": "2026-12-11",
-        "days_in_zone": 5,
+        "last_seen_date": "2026-12-14",
+        "days_in_zone": 6,
         "active": true,
         "reentered_today": false,
         "resistance": 1718.7,
@@ -59,7 +59,7 @@
         "first_alert_date": "2026-12-10",
         "last_seen_date": "2026-12-11",
         "days_in_zone": 2,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 2122.17,
         "support": 2087.37
@@ -69,12 +69,12 @@
         "segment": "Cash",
         "timeframe": "15m",
         "first_alert_date": "2026-12-10",
-        "last_seen_date": "2026-12-11",
-        "days_in_zone": 2,
+        "last_seen_date": "2026-12-14",
+        "days_in_zone": 3,
         "active": true,
         "reentered_today": false,
         "resistance": 1773.0,
-        "support": 1726.6
+        "support": 1728.0
     },
     "NSE:HDFCBANK|1h": {
         "symbol": "HDFCBANK",
@@ -83,7 +83,7 @@
         "first_alert_date": "2026-12-11",
         "last_seen_date": "2026-12-11",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 874.88,
         "support": 850.1
@@ -93,23 +93,35 @@
         "segment": "F&O",
         "timeframe": "1h",
         "first_alert_date": "2026-12-11",
-        "last_seen_date": "2026-12-11",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-14",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
         "resistance": 1148.7,
-        "support": 1090.9
+        "support": 1090.95
     },
     "NSE:GICRE|15m": {
         "symbol": "GICRE",
         "segment": "Cash",
         "timeframe": "15m",
         "first_alert_date": "2026-12-11",
-        "last_seen_date": "2026-12-11",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-14",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
         "resistance": 336.6,
-        "support": 331.2
+        "support": 330.9
+    },
+    "NSE:DMART|1h": {
+        "symbol": "DMART",
+        "segment": "F&O",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-14",
+        "last_seen_date": "2026-12-14",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 3611.55,
+        "support": 3494.75
     }
 }
