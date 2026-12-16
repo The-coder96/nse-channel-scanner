@@ -93,11 +93,11 @@
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-15",
-        "last_seen_date": "2026-12-15",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 718.9,
+        "resistance": 717.71,
         "support": 689.0
     },
     "NSE:BSE|1h": {
@@ -105,24 +105,24 @@
         "segment": "F&O",
         "timeframe": "1h",
         "first_alert_date": "2026-12-15",
-        "last_seen_date": "2026-12-15",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 4163.6,
-        "support": 3971.0
+        "resistance": 4163.2,
+        "support": 3972.3
     },
     "NSE:LALPATHLAB|1h": {
         "symbol": "LALPATHLAB",
         "segment": "Cash",
         "timeframe": "1h",
         "first_alert_date": "2026-12-15",
-        "last_seen_date": "2026-12-15",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 2070.0,
-        "support": 1983.4
+        "resistance": 2072.0,
+        "support": 1983.55
     },
     "NSE:ABB|1h": {
         "symbol": "ABB",
@@ -131,7 +131,7 @@
         "first_alert_date": "2026-12-15",
         "last_seen_date": "2026-12-15",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 7527.75,
         "support": 7265.0
@@ -143,9 +143,57 @@
         "first_alert_date": "2026-12-15",
         "last_seen_date": "2026-12-15",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 113.9,
         "support": 108.41
+    },
+    "NSE:PVRINOX|1h": {
+        "symbol": "PVRINOX",
+        "segment": "Cash",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-16",
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 1723.2,
+        "support": 1636.3
+    },
+    "NSE:GODREJCP|15m": {
+        "symbol": "GODREJCP",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-16",
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 906.8,
+        "support": 888.65
+    },
+    "NSE:BRITANNIA|15m": {
+        "symbol": "BRITANNIA",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-16",
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 4949.95,
+        "support": 4853.9
+    },
+    "NSE:DABUR|15m": {
+        "symbol": "DABUR",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-16",
+        "last_seen_date": "2026-12-16",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 401.7,
+        "support": 394.6
     }
 }
