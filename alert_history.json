@@ -159,17 +159,5 @@
         "reentered_today": false,
         "resistance": 113.9,
         "support": 108.41
-    },
-    "NSE:GICRE|15m": {
-        "symbol": "GICRE",
-        "segment": "Cash",
-        "timeframe": "15m",
-        "first_alert_date": "2026-12-15",
-        "last_seen_date": "2026-12-15",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 336.5,
-        "support": 330.58
     }
 }
