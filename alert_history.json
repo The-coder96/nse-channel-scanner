@@ -124,18 +124,6 @@
         "resistance": 113.9,
         "support": 108.41
     },
-    "NSE:PVRINOX|1h": {
-        "symbol": "PVRINOX",
-        "segment": "Cash",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-16",
-        "last_seen_date": "2026-12-16",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 1723.2,
-        "support": 1636.3
-    },
     "NSE:GODREJCP|15m": {
         "symbol": "GODREJCP",
         "segment": "F&O",
