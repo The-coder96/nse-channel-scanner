@@ -1368,6 +1368,3 @@ if __name__ == "__main__":
         print("CRITICAL SCANNER CRASH:\n", crit_err)
         send_error_to_discord(crit_err, context="Main Scanner Execution")
         sys.exit(1)
-```[cite: 16]
-
-Once you commit `scanner.py`, let me know and I'll send the updated **`watchdog.py`** and **`dashboard_exporter.py`** (both in this copy-button format) with the explicit **`cmp`** column saved directly in `trade_journal.csv`.
