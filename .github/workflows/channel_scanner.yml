@@ -45,16 +45,17 @@ jobs:
           BYPASS_GUARDS: ${{ inputs.bypass_guards || 'false' }}
         run: python scanner.py
 
-      - name: Commit Auto-Generated Watchlist & History
+      - name: Commit Auto-Generated Watchlist, History & Dashboard Data
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           if [ -f watchlist.json ]; then git add watchlist.json; fi
           if [ -f alert_history.json ]; then git add alert_history.json; fi
+          if [ -f docs/dashboard_data.json ]; then git add docs/dashboard_data.json; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist or alert history. Skipping commit and push."
+            echo "No changes to watchlist, alert history, or dashboard data. Skipping commit and push."
           else
-            git commit -m "Scanner: Update 1H & 15m channel watchlist and alert history"
+            git commit -m "Scanner: Update F&O watchlist, alert history, and dashboard data"
             git pull --rebase origin main
             git push
           fi
