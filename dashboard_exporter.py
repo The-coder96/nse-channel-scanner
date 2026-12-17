@@ -2,8 +2,9 @@
 DASHBOARD DATA EXPORTER (docs/dashboard_data.json)
 ==================================================
 Shared lightweight exporter called by both scanner.py and watchdog.py.
-Merges trade_journal.csv, watchlist.json, and alert_history.json into a single
-F&O-only JSON snapshot (docs/dashboard_data.json) served by Cloudflare Workers.
+Merges trade_journal.csv (including live cmp), watchlist.json, and
+alert_history.json into a single F&O-only JSON snapshot
+(docs/dashboard_data.json) served by Cloudflare Workers.
 """
 
 import csv
@@ -139,10 +140,14 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                 max_dd = round(_safe_float(r.get("max_drawdown_pct")), 2)
                 t1_hit = str(r.get("t1_hit", "")).strip().lower() == "true"
 
-                # Determine CMP for OPEN trades (live candle -> previous exact CMP -> return_pct math)
+                # Determine CMP for OPEN trades (live candle -> journal cmp column -> previous JSON CMP -> return_pct math)
                 cmp_px = None
                 if status == "OPEN":
                     cmp_px = _extract_live_cmp(candles_map, sym, tf)
+                    if cmp_px is None and str(r.get("cmp", "")).strip():
+                        parsed_cmp = _safe_float(r.get("cmp"), None)
+                        if parsed_cmp is not None:
+                            cmp_px = round(parsed_cmp, 2)
                     if cmp_px is None:
                         cmp_px = prev_cmp_map.get(trade_id)
                     if cmp_px is None and entry_px > 0:
@@ -151,7 +156,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                         else:
                             cmp_px = round(entry_px * (1.0 - ret_pct / 100.0), 2)
                 else:
-                    cmp_px = round(_safe_float(r.get("exit_price"), entry_px), 2)
+                    cmp_px = round(_safe_float(r.get("exit_price"), _safe_float(r.get("cmp"), entry_px)), 2)
 
                 # Progress & risk geometry for Open Positions UI
                 t1_dist_total = abs(t1_px - entry_px)
