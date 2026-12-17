@@ -39,23 +39,25 @@ jobs:
       - name: Run Channel Breakout Watchdog
         env:
           DISCORD_BREAKOUT_WEBHOOK: ${{ secrets.DISCORD_BREAKOUT_WEBHOOK }}
+          DISCORD_JOURNAL_WEBHOOK: ${{ secrets.DISCORD_JOURNAL_WEBHOOK }}
           DISCORD_BUG_WEBHOOK: ${{ secrets.DISCORD_BUG_WEBHOOK }}
           TV_USERNAME: ${{ secrets.TV_USERNAME }}
           TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
           BYPASS_GUARDS: ${{ inputs.bypass_guards || 'false' }}
         run: python watchdog.py
 
-      - name: Commit Updated Watchlist, History & Trade Journal
+      - name: Commit Updated Watchlist, History, Trade Journal & Dashboard Data
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           if [ -f watchlist.json ]; then git add watchlist.json; fi
           if [ -f alert_history.json ]; then git add alert_history.json; fi
           if [ -f trade_journal.csv ]; then git add trade_journal.csv; fi
+          if [ -f docs/dashboard_data.json ]; then git add docs/dashboard_data.json; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist, alert history, or trade journal. Skipping commit and push."
+            echo "No changes to watchlist, alert history, trade journal, or dashboard data. Skipping commit and push."
           else
-            git commit -m "Watchdog: Update watchlist, alert history, and trade journal"
+            git commit -m "Watchdog: Update watchlist, trade journal, and dashboard data"
             git pull --rebase origin main
             git push
           fi
