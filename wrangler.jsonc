@@ -1,0 +1,7 @@
+{
+  "name": "nse-breakout-dashboard",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "directory": "./docs"
+  }
+}
