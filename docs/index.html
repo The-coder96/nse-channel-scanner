@@ -850,7 +850,7 @@
         applyTabVisibility();
       } catch (e) {
         errEl.classList.remove("hidden");
-        errEl.innerHTML = `<strong>Waiting for first data sync:</strong> <code>docs/dashboard_data.json</code> has not been generated yet. Run the Scanner or Watchdog GitHub Action once (or wait for tomorrow's 9:16 AM IST scheduled run), then click <strong>Refresh</strong>.`;
+        errEl.innerHTML = `<strong>Waiting for first data sync:</strong> <code>docs/dashboard_data.json</code> has not been generated yet. Run the Scanner or Watchdog GitHub Action once (or wait for the next 9:16 AM IST scheduled run), then click <strong>Refresh</strong>.`;
         document.getElementById("syncWatchdog").textContent = "Waiting";
         document.getElementById("syncScanner").textContent = "Waiting";
       } finally {
@@ -880,3 +880,6 @@
   </script>
 </body>
 </html>
+```[cite: 21]
+
+Make sure you select all (`Cmd + A`) and delete everything inside **`docs/index.html`** before pasting, verify the last line is `</html>`, commit to `main`, and wait ~60 seconds for Cloudflare Workers to redeploy before refreshing.
