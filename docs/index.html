@@ -448,9 +448,13 @@
     let EQUITY_CHART = null;
     let ACTIVE_TAB = "overview";
 
-    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
-      "&": "&", "<": "<", ">": ">", '"': """, "'": "'"
-    }[c]));
+    const esc = (s) => {
+      const div = document.createElement("div");
+      div.textContent = String(s ?? "");
+      return div.innerHTML
+        .replace(/"/g, "\x26quot;")
+        .replace(/'/g, "\x26#39;");
+    };
 
     const inr = (v) => {
       if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
@@ -475,11 +479,12 @@
     };
 
     function copyText(val, btnEl) {
+      if (!navigator.clipboard) return;
       navigator.clipboard.writeText(String(val)).then(() => {
         const orig = btnEl.textContent;
         btnEl.textContent = "Copied!";
         setTimeout(() => { btnEl.textContent = orig; }, 1200);
-      });
+      }).catch(() => {});
     }
 
     function applyTabVisibility() {
@@ -495,9 +500,9 @@
       const cards = [
         {
           label: "Open Positions",
-          val: `${s.open_count}`,
-          cls: s.open_count > 0 ? "pos" : "",
-          sub: `${s.open_green_count} of ${s.open_count} in profit`,
+          val: `${s.open_count ?? 0}`,
+          cls: (s.open_count ?? 0) > 0 ? "pos" : "",
+          sub: `${s.open_green_count ?? 0} of ${s.open_count ?? 0} in profit`,
         },
         {
           label: "Open MTM P&L",
@@ -508,8 +513,8 @@
         {
           label: "Closed Win Rate",
           val: `${Number(s.closed_win_rate_pct || 0).toFixed(1)}%`,
-          cls: s.closed_win_rate_pct >= 40 ? "pos" : (s.closed_count > 0 ? "neg" : ""),
-          sub: `${s.closed_wins}W / ${s.closed_losses}L (${s.closed_count} closed)`,
+          cls: s.closed_win_rate_pct >= 40 ? "pos" : ((s.closed_count ?? 0) > 0 ? "neg" : ""),
+          sub: `${s.closed_wins ?? 0}W / ${s.closed_losses ?? 0}L (${s.closed_count ?? 0} closed)`,
         },
         {
           label: "Closed Realized",
@@ -519,15 +524,15 @@
         },
         {
           label: "Target 1 Hits",
-          val: `${s.t1_hit_count} / ${s.total_trades}`,
-          cls: s.t1_hit_count > 0 ? "amber" : "",
-          sub: `${Number(s.t1_hit_rate_pct || 0).toFixed(1)}% hit rate (+${s.stopped_then_t1_2w_count} hit in 2W)`,
+          val: `${s.t1_hit_count ?? 0} / ${s.total_trades ?? 0}`,
+          cls: (s.t1_hit_count ?? 0) > 0 ? "amber" : "",
+          sub: `${Number(s.t1_hit_rate_pct || 0).toFixed(1)}% hit rate (+${s.stopped_then_t1_2w_count ?? 0} hit in 2W)`,
         },
         {
           label: "Active Radar",
-          val: `${s.radar_count}`,
+          val: `${s.radar_count ?? 0}`,
           cls: "",
-          sub: `${s.radar_1h_count} on 1H · ${s.radar_15m_count} on 15m`,
+          sub: `${s.radar_1h_count ?? 0} on 1H · ${s.radar_15m_count ?? 0} on 15m`,
         },
       ];
       document.getElementById("kpiGrid").innerHTML = cards.map((c) => `
@@ -556,12 +561,13 @@
           : "";
         const slNote = t.t1_hit
           ? `<span class="pos">Locks ${pct(t.sl_locked_pct)}</span>`
-          : `Risk -${Number(t.sl_req_pct).toFixed(2)}%`;
+          : `Risk -${Number(t.sl_req_pct || 0).toFixed(2)}%`;
         const t1Note = t.t1_hit
-          ? `<span class="pos">Cleared (${Number(t.to_t1_pct).toFixed(0)}%)</span>`
-          : `${Number(t.dist_to_t1_pct).toFixed(2)}% away`;
+          ? `<span class="pos">Cleared (${Number(t.to_t1_pct || 0).toFixed(0)}%)</span>`
+          : `${Number(t.dist_to_t1_pct || 0).toFixed(2)}% away`;
+        const slBarPct = t.active_sl_bar_pct ?? 0;
         const trailTick = t.t1_hit
-          ? `<div class="prog-sl-tick" style="left:${t.active_sl_bar_pct}%" title="Active Trail SL: ${inr(t.active_sl)}"></div>`
+          ? `<div class="prog-sl-tick" style="left:${slBarPct}%" title="Active Trail SL: ${inr(t.active_sl)}"></div>`
           : "";
 
         return `
@@ -570,12 +576,12 @@
               <div>
                 <div class="tc-sym-row">
                   <span class="tc-sym">${esc(t.symbol)}</span>
-                  <span class="badge b-tf">${esc(t.timeframe.toUpperCase())}</span>
+                  <span class="badge b-tf">${esc((t.timeframe || "").toUpperCase())}</span>
                   <span class="badge ${sideCls}">${esc(t.side_label)}</span>
                   ${t1Badge}
                 </div>
                 <div style="font-size:0.73rem;color:var(--muted);margin-top:4px;">
-                  Entered ${esc(shortDate(t.entry_ts))} · Vol ${Number(t.vol_ratio).toFixed(2)}x · Score ${t.score}
+                  Entered ${esc(shortDate(t.entry_ts))} · Vol ${Number(t.vol_ratio || 0).toFixed(2)}x · Score ${t.score}
                 </div>
               </div>
               <div>
@@ -588,7 +594,7 @@
               <div class="pg-item">
                 <span class="pg-lbl">Entry</span>
                 <span class="pg-val">${inr(t.entry_price)}</span>
-                <span class="pg-sub">Box ${Number(t.height_pct).toFixed(1)}%</span>
+                <span class="pg-sub">Box ${Number(t.height_pct || 0).toFixed(1)}%</span>
               </div>
               <div class="pg-item">
                 <span class="pg-lbl">Live CMP</span>
@@ -617,12 +623,12 @@
               <div class="prog-track">
                 <div class="prog-entry-tick" title="Entry: ${inr(t.entry_price)}"></div>
                 ${trailTick}
-                <div class="prog-cmp-dot" style="left:${t.bar_pct}%;background:${dotColor};" title="CMP: ${inr(t.cmp)}"></div>
+                <div class="prog-cmp-dot" style="left:${t.bar_pct ?? 33.3}%;background:${dotColor};" title="CMP: ${inr(t.cmp)}"></div>
               </div>
             </div>
 
             <div class="tc-foot">
-              <span>SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct).toFixed(2)}%</strong></span>
+              <span>SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct || 0).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct || 0).toFixed(2)}%</strong></span>
               <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">Open in TradingView ↗</a>
             </div>
           </article>
@@ -669,17 +675,17 @@
                 ${esc(r.symbol)} <span style="color:#60a5fa;">↗</span>
               </a>
             </td>
-            <td><span class="badge b-tf">${esc(r.timeframe.toUpperCase())}</span></td>
+            <td><span class="badge b-tf">${esc((r.timeframe || "").toUpperCase())}</span></td>
             <td class="mono">${inr(r.current_price)}</td>
-            <td class="mono ${edgeCls}"><strong>${Number(r.nearest_edge_pct).toFixed(2)}%</strong> <span style="font-size:0.72rem;color:var(--muted);">to ${edgeArrow}</span></td>
+            <td class="mono ${edgeCls}"><strong>${Number(r.nearest_edge_pct || 0).toFixed(2)}%</strong> <span style="font-size:0.72rem;color:var(--muted);">to ${edgeArrow}</span></td>
             <td>
               <div class="mono" style="font-size:0.78rem;">${inr(r.support)} – ${inr(r.resistance)}</div>
               <div class="box-mini" title="Price position inside channel: ${r.box_position_pct}%">
                 <div class="box-mini-dot" style="left:${r.box_position_pct}%;"></div>
               </div>
             </td>
-            <td class="mono">${Number(r.height_pct).toFixed(2)}%</td>
-            <td class="mono"><strong>${Number(r.score).toFixed(1)}</strong></td>
+            <td class="mono">${Number(r.height_pct || 0).toFixed(2)}%</td>
+            <td class="mono"><strong>${Number(r.score || 0).toFixed(1)}</strong></td>
             <td class="mono">${r.touches}T · ${r.bars}b</td>
             <td>${coilBadge}</td>
           </tr>
@@ -709,6 +715,8 @@
           </div>
         `;
       }).join("");
+
+      if (typeof Chart === "undefined") return;
 
       const curve = data.equity_curve || [];
       const labels = curve.map((p) => p.label);
@@ -809,13 +817,13 @@
               </a>
             </td>
             <td>
-              <span class="badge b-tf">${esc(t.timeframe.toUpperCase())}</span>
+              <span class="badge b-tf">${esc((t.timeframe || "").toUpperCase())}</span>
               <span class="badge ${sideCls}">${esc(t.side_label)}</span>
             </td>
             <td class="mono">${inr(t.entry_price)} → ${inr(t.exit_price)}</td>
             <td class="mono ${clsSign(t.return_pct)}"><strong>${pct(t.return_pct)}</strong></td>
-            <td class="mono pos">+${Number(t.peak_pct).toFixed(2)}%</td>
-            <td class="mono">+${Number(t.peak_2w_pct).toFixed(2)}%${t1Later}</td>
+            <td class="mono pos">+${Number(t.peak_pct || 0).toFixed(2)}%</td>
+            <td class="mono">+${Number(t.peak_2w_pct || 0).toFixed(2)}%${t1Later}</td>
             <td><span class="badge ${reasonCls}">${esc(t.exit_reason || "CLOSED")}</span></td>
             <td class="mono">${t.bars_held}</td>
             <td class="mono" style="color:var(--muted);font-size:0.76rem;">${esc(shortDate(t.exit_ts))}</td>
@@ -880,6 +888,3 @@
   </script>
 </body>
 </html>
-```[cite: 21]
-
-Make sure you select all (`Cmd + A`) and delete everything inside **`docs/index.html`** before pasting, verify the last line is `</html>`, commit to `main`, and wait ~60 seconds for Cloudflare Workers to redeploy before refreshing.
