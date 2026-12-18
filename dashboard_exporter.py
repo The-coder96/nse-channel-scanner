@@ -74,23 +74,43 @@ def _extract_live_cmp(candles_map, symbol, tf):
 
 
 def _compute_group_stats(rows):
+    """
+    Compute T1-based strategy performance stats for a group of trades.
+    - Win: any trade (open trailing or closed) that cleared Target 1 (t1_hit == True)
+    - Loss: any closed trade stopped out before Target 1 (STOPPED_SL)
+    - Pending: open trades that have not hit T1 or SL yet (excluded from win-rate denominator)
+    """
     total = len(rows)
     closed = [r for r in rows if r["status"] == "CLOSED"]
     open_rows = [r for r in rows if r["status"] == "OPEN"]
-    wins = sum(1 for r in closed if r["return_pct"] > 0)
+
     t1_hits = sum(1 for r in rows if r["t1_hit"])
+    trailing_wins = sum(1 for r in open_rows if r["t1_hit"])
+    closed_wins = sum(1 for r in closed if r["t1_hit"])
+    losses = sum(1 for r in closed if not r["t1_hit"])
+    pending = len(open_rows) - trailing_wins
+    resolved = t1_hits + losses
+
+    win_rate = round((t1_hits / resolved) * 100.0, 1) if resolved else 0.0
+    closed_win_rate = round((closed_wins / len(closed)) * 100.0, 1) if closed else 0.0
+
     closed_net = round(sum(r["return_pct"] for r in closed), 2)
     open_net = round(sum(r["return_pct"] for r in open_rows), 2)
     total_net = round(closed_net + open_net, 2)
-    win_rate = round((wins / len(closed)) * 100.0, 1) if closed else 0.0
     avg_ret = round(total_net / total, 2) if total else 0.0
+
     return {
         "total": total,
         "closed": len(closed),
         "open": len(open_rows),
-        "wins": wins,
-        "losses": len(closed) - wins,
+        "wins": t1_hits,
+        "trailing_wins": trailing_wins,
+        "closed_wins": closed_wins,
+        "losses": losses,
+        "pending": pending,
+        "resolved": resolved,
         "win_rate_pct": win_rate,
+        "closed_win_rate_pct": closed_win_rate,
         "t1_hits": t1_hits,
         "closed_net_pct": closed_net,
         "open_net_pct": open_net,
@@ -322,7 +342,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
             "type": "open_mtm",
         })
 
-    # 4. Summary & Breakdowns
+    # 4. Summary & Breakdowns (T1-based Strategy Win Rate)
     overall = _compute_group_stats(raw_trades)
     t1_rate = round((overall["t1_hits"] / overall["total"]) * 100.0, 1) if overall["total"] else 0.0
     summary = {
@@ -330,9 +350,15 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
         "open_count": len(open_trades),
         "open_green_count": sum(1 for t in open_trades if t["return_pct"] > 0),
         "closed_count": len(closed_trades),
-        "closed_wins": overall["wins"],
+        "closed_wins": overall["closed_wins"],
         "closed_losses": overall["losses"],
-        "closed_win_rate_pct": overall["win_rate_pct"],
+        "closed_win_rate_pct": overall["closed_win_rate_pct"],
+        "strategy_wins": overall["wins"],
+        "strategy_trailing_wins": overall["trailing_wins"],
+        "strategy_losses": overall["losses"],
+        "strategy_pending": overall["pending"],
+        "strategy_resolved": overall["resolved"],
+        "strategy_win_rate_pct": overall["win_rate_pct"],
         "closed_net_return_pct": overall["closed_net_pct"],
         "closed_avg_return_pct": round(overall["closed_net_pct"] / len(closed_trades), 2) if closed_trades else 0.0,
         "open_net_mtm_pct": open_net_mtm,
