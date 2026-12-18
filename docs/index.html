@@ -394,7 +394,7 @@
           <div class="chart-box"><canvas id="equityChart"></canvas></div>
         </div>
         <div class="chart-card">
-          <div class="chart-title">F&O Strategy Breakdown (Net MTM)</div>
+          <div class="chart-title">F&O Strategy Breakdown (Net MTM & T1 Win Rate)</div>
           <div class="breakdown-grid" id="breakdownGrid"></div>
         </div>
       </div>
@@ -497,6 +497,17 @@
     }
 
     function renderKPIs(s) {
+      const stratWins = s.strategy_wins ?? s.t1_hit_count ?? s.closed_wins ?? 0;
+      const stratLosses = s.strategy_losses ?? s.closed_losses ?? 0;
+      const stratResolved = s.strategy_resolved ?? (stratWins + stratLosses);
+      const stratTrailing = s.strategy_trailing_wins ?? Math.max(0, stratWins - (s.closed_wins ?? 0));
+      const stratPending = s.strategy_pending ?? Math.max(0, (s.open_count ?? 0) - stratTrailing);
+      const stratWr = s.strategy_win_rate_pct ?? (stratResolved > 0 ? (stratWins / stratResolved) * 100 : 0);
+
+      const wrParts = [`${stratWins}W / ${stratLosses}L`];
+      if (stratTrailing > 0) wrParts.push(`${stratTrailing} trail`);
+      if (stratPending > 0) wrParts.push(`${stratPending} open`);
+
       const cards = [
         {
           label: "Open Positions",
@@ -511,10 +522,10 @@
           sub: `Total MTM: ${pct(s.all_net_mtm_pct)}`,
         },
         {
-          label: "Closed Win Rate",
-          val: `${Number(s.closed_win_rate_pct || 0).toFixed(1)}%`,
-          cls: s.closed_win_rate_pct >= 40 ? "pos" : ((s.closed_count ?? 0) > 0 ? "neg" : ""),
-          sub: `${s.closed_wins ?? 0}W / ${s.closed_losses ?? 0}L (${s.closed_count ?? 0} closed)`,
+          label: "Strategy Win Rate",
+          val: `${Number(stratWr || 0).toFixed(1)}%`,
+          cls: stratWr >= 40 ? "pos" : (stratResolved > 0 ? "neg" : ""),
+          sub: wrParts.join(" · "),
         },
         {
           label: "Closed Realized",
@@ -526,7 +537,7 @@
           label: "Target 1 Hits",
           val: `${s.t1_hit_count ?? 0} / ${s.total_trades ?? 0}`,
           cls: (s.t1_hit_count ?? 0) > 0 ? "amber" : "",
-          sub: `${Number(s.t1_hit_rate_pct || 0).toFixed(1)}% hit rate (+${s.stopped_then_t1_2w_count ?? 0} hit in 2W)`,
+          sub: `${Number(s.t1_hit_rate_pct || 0).toFixed(1)}% of all · +${s.stopped_then_t1_2w_count ?? 0} in 2W`,
         },
         {
           label: "Active Radar",
@@ -705,12 +716,20 @@
         { title: "Short (Downside)", obj: dr["DOWNSIDE"] },
       ];
       document.getElementById("breakdownGrid").innerHTML = tiles.map((item) => {
-        const o = item.obj || { total: 0, open: 0, closed: 0, t1_hits: 0, net_mtm_pct: 0, closed_net_pct: 0 };
+        const o = item.obj || { total: 0, open: 0, closed: 0, wins: 0, losses: 0, t1_hits: 0, net_mtm_pct: 0, closed_net_pct: 0 };
+        const gWins = o.t1_hits ?? o.wins ?? 0;
+        const gLosses = o.losses ?? 0;
+        const gRes = o.resolved ?? (gWins + gLosses);
+        const gWr = o.resolved !== undefined
+          ? Number(o.win_rate_pct || 0)
+          : (gRes > 0 ? (gWins / gRes) * 100 : 0);
+        const wrCls = gWr >= 40 ? "pos" : (gRes > 0 ? "neg" : "");
+
         return `
           <div class="bk-tile">
             <div class="bk-head">${esc(item.title)}</div>
             <div class="bk-val ${clsSign(o.net_mtm_pct)}">${pct(o.net_mtm_pct)}</div>
-            <div class="bk-meta">${o.total} trades (${o.open} open / ${o.closed} closed) · T1: ${o.t1_hits}</div>
+            <div class="bk-meta">WR: <strong class="mono ${wrCls}">${gWr.toFixed(1)}%</strong> (${gWins}W / ${gLosses}L) · ${o.open} open</div>
             <div class="bk-meta">Realized: <span class="mono ${clsSign(o.closed_net_pct)}">${pct(o.closed_net_pct)}</span></div>
           </div>
         `;
