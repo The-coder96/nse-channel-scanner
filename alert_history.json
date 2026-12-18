@@ -88,18 +88,6 @@
         "resistance": 4949.95,
         "support": 4853.9
     },
-    "NSE:BSE|1h": {
-        "symbol": "BSE",
-        "segment": "F&O",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-17",
-        "last_seen_date": "2026-12-17",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 4156.07,
-        "support": 3934.0
-    },
     "NSE:ASHOKLEY|1h": {
         "symbol": "ASHOKLEY",
         "segment": "F&O",
