@@ -88,18 +88,6 @@
         "resistance": 4949.95,
         "support": 4853.9
     },
-    "NSE:ASHOKLEY|1h": {
-        "symbol": "ASHOKLEY",
-        "segment": "F&O",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-17",
-        "last_seen_date": "2026-12-18",
-        "days_in_zone": 2,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 152.85,
-        "support": 146.83
-    },
     "NSE:ADANIENSOL|15m": {
         "symbol": "ADANIENSOL",
         "segment": "F&O",
