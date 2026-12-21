@@ -30,12 +30,17 @@
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html {
+      font-size: 16px;
+      overflow-x: hidden;
+    }
     body {
       background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
       line-height: 1.45;
       min-height: 100vh;
+      overflow-x: hidden;
     }
     a { color: inherit; text-decoration: none; }
 
@@ -71,7 +76,7 @@
       margin-bottom: 14px;
     }
     .sb-title {
-      font-size: 0.88rem;
+      font-size: 0.94rem;
       font-weight: 800;
       letter-spacing: -0.01em;
       display: flex;
@@ -79,7 +84,7 @@
       gap: 8px;
     }
     .sb-section-lbl {
-      font-size: 0.67rem;
+      font-size: 0.7rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -101,8 +106,8 @@
       border: 1px solid transparent;
       color: var(--muted);
       border-radius: 9px;
-      padding: 9px 10px;
-      font-size: 0.83rem;
+      padding: 10px 11px;
+      font-size: 0.88rem;
       font-weight: 600;
       cursor: pointer;
       text-align: left;
@@ -130,8 +135,8 @@
     }
     .sb-badge {
       font-family: var(--mono);
-      font-size: 0.7rem;
-      padding: 1px 6px;
+      font-size: 0.74rem;
+      padding: 1px 7px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
       color: var(--text);
@@ -145,7 +150,7 @@
     .sb-foot {
       margin-top: auto;
       padding: 12px 10px 4px;
-      font-size: 0.71rem;
+      font-size: 0.74rem;
       color: var(--muted);
       border-top: 1px solid var(--border);
     }
@@ -165,35 +170,34 @@
     }
 
     .wrap {
-      max-width: 1360px;
+      max-width: 1160px;
       margin: 0 auto;
-      padding: 20px 18px 48px;
+      padding: 22px 20px 52px;
     }
 
     /* Header */
     .topbar {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
+      flex-direction: column;
+      align-items: flex-start;
       gap: 14px;
       padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 20px;
+      margin-bottom: 22px;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .sb-toggle {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--text);
       border-radius: 8px;
       cursor: pointer;
-      font-size: 1rem;
+      font-size: 1.05rem;
       flex-shrink: 0;
       transition: 0.15s;
     }
@@ -204,84 +208,84 @@
       box-shadow: 0 0 12px rgba(38, 166, 154, 0.8);
       flex-shrink: 0;
     }
-    .brand h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
-    .brand-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
-    .sync-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .brand h1 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 0.85rem; color: var(--muted); margin-top: 3px; }
+    .sync-group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .pill {
       display: inline-flex; align-items: center; gap: 6px;
       background: var(--surface); border: 1px solid var(--border);
-      border-radius: 999px; padding: 6px 12px; font-size: 0.76rem; color: var(--muted);
+      border-radius: 999px; padding: 7px 14px; font-size: 0.82rem; color: var(--muted);
     }
     .pill strong { color: var(--text); font-weight: 600; }
     .btn {
       display: inline-flex; align-items: center; gap: 6px;
       background: var(--surface-2); border: 1px solid var(--border);
-      color: var(--text); border-radius: 8px; padding: 7px 12px;
-      font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: 0.15s;
+      color: var(--text); border-radius: 8px; padding: 8px 14px;
+      font-size: 0.84rem; font-weight: 600; cursor: pointer; transition: 0.15s;
     }
     .btn:hover { border-color: var(--blue); color: #fff; }
     .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
     .btn-primary:hover { filter: brightness(1.08); }
 
-    /* KPI Grid */
+    /* KPI Grid (3 big cards per row x 2 rows) */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 22px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
     }
     .kpi-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px 16px;
+      padding: 16px 18px;
     }
-    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
     .kpi-val {
-      font-family: var(--mono); font-size: 1.4rem; font-weight: 700;
-      margin: 6px 0 3px;
+      font-family: var(--mono); font-size: 1.6rem; font-weight: 700;
+      margin: 7px 0 4px;
     }
-    .kpi-sub { font-size: 0.74rem; color: var(--muted); }
+    .kpi-sub { font-size: 0.82rem; color: var(--muted); }
 
     /* Tabs */
     .tabs {
-      display: flex; flex-wrap: wrap; gap: 8px;
-      margin-bottom: 20px;
+      display: flex; flex-wrap: wrap; gap: 10px;
+      margin-bottom: 22px;
     }
     .tab-btn {
       background: var(--surface); border: 1px solid var(--border);
-      color: var(--muted); border-radius: 9px; padding: 8px 14px;
-      font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: 0.15s;
+      color: var(--muted); border-radius: 9px; padding: 9px 16px;
+      font-size: 0.88rem; font-weight: 600; cursor: pointer; transition: 0.15s;
     }
     .tab-btn.active {
       background: var(--blue-bg); border-color: var(--blue); color: #fff;
     }
     .tab-count {
-      font-family: var(--mono); font-size: 0.74rem;
-      background: rgba(255,255,255,0.08); padding: 1px 6px;
+      font-family: var(--mono); font-size: 0.78rem;
+      background: rgba(255,255,255,0.08); padding: 1px 7px;
       border-radius: 999px; margin-left: 6px;
     }
 
     /* Section */
-    .section { margin-bottom: 28px; }
+    .section { margin-bottom: 30px; }
     .section-head {
       display: flex; flex-wrap: wrap; align-items: center;
       justify-content: space-between; gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 15px;
     }
-    .section-title { font-size: 1.02rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .section-title { font-size: 1.12rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
     .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .input, .select {
       background: var(--surface); border: 1px solid var(--border);
-      color: var(--text); border-radius: 8px; padding: 7px 10px;
-      font-size: 0.8rem; outline: none;
+      color: var(--text); border-radius: 8px; padding: 8px 11px;
+      font-size: 0.85rem; outline: none;
     }
     .input:focus, .select:focus { border-color: var(--blue); }
 
     /* Badges */
     .badge {
       display: inline-flex; align-items: center; gap: 4px;
-      font-size: 0.7rem; font-weight: 700; padding: 2px 8px;
+      font-size: 0.74rem; font-weight: 700; padding: 3px 9px;
       border-radius: 6px; letter-spacing: 0.03em; text-transform: uppercase;
     }
     .b-long { background: var(--green-bg); color: var(--green); }
@@ -294,7 +298,7 @@
     .neg { color: var(--red); }
     .amber { color: var(--amber); }
 
-    /* Open Trade Cards (2 per row for clear readability) */
+    /* Open Trade Cards (2 wide cards per row) */
     .open-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -305,32 +309,32 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 18px;
-      display: flex; flex-direction: column; gap: 14px;
+      display: flex; flex-direction: column; gap: 15px;
     }
     .trade-card.t1-active {
       border-color: rgba(245, 158, 11, 0.45);
       box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.12) inset;
     }
     .tc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-    .tc-sym-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .tc-sym { font-size: 1.18rem; font-weight: 800; letter-spacing: -0.01em; }
-    .tc-pnl { font-family: var(--mono); font-size: 1.25rem; font-weight: 800; text-align: right; }
-    .tc-pnl-sub { font-size: 0.74rem; color: var(--muted); text-align: right; }
+    .tc-sym-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .tc-sym { font-size: 1.24rem; font-weight: 800; letter-spacing: -0.01em; }
+    .tc-pnl { font-family: var(--mono); font-size: 1.35rem; font-weight: 800; text-align: right; }
+    .tc-pnl-sub { font-size: 0.78rem; color: var(--muted); text-align: right; }
 
     .price-grid {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px; background: var(--surface-2);
-      border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+      border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     }
-    .pg-item { display: flex; flex-direction: column; gap: 2px; }
-    .pg-lbl { font-size: 0.69rem; text-transform: uppercase; color: var(--muted); }
-    .pg-val { font-family: var(--mono); font-size: 0.94rem; font-weight: 700; }
-    .pg-sub { font-family: var(--mono); font-size: 0.71rem; color: var(--muted); }
+    .pg-item { display: flex; flex-direction: column; gap: 3px; }
+    .pg-lbl { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
+    .pg-val { font-family: var(--mono); font-size: 0.98rem; font-weight: 700; }
+    .pg-sub { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
     .copy-sl {
       margin-top: 4px; width: fit-content;
       background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35);
-      color: var(--amber); border-radius: 5px; padding: 2px 7px;
-      font-size: 0.68rem; font-weight: 700; cursor: pointer;
+      color: var(--amber); border-radius: 5px; padding: 3px 8px;
+      font-size: 0.72rem; font-weight: 700; cursor: pointer;
     }
     .copy-sl:hover { background: rgba(245, 158, 11, 0.25); }
 
@@ -339,12 +343,12 @@
       display: flex;
       flex-wrap: wrap;
       gap: 8px 16px;
-      font-size: 0.75rem;
+      font-size: 0.8rem;
       color: var(--muted);
       background: rgba(255, 255, 255, 0.02);
       border: 1px solid rgba(38, 48, 66, 0.7);
       border-radius: 8px;
-      padding: 9px 12px;
+      padding: 10px 12px;
     }
     .fund-strip strong { color: var(--text); font-family: var(--mono); font-weight: 600; }
 
@@ -365,7 +369,7 @@
       align-items: center;
       justify-content: space-between;
       margin-bottom: 12px;
-      font-size: 0.85rem;
+      font-size: 0.92rem;
       font-weight: 700;
     }
     .chip-wrap {
@@ -380,9 +384,9 @@
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 6px 10px;
+      padding: 7px 11px;
       font-family: var(--mono);
-      font-size: 0.78rem;
+      font-size: 0.84rem;
       font-weight: 600;
       color: var(--text);
       transition: 0.15s;
@@ -398,13 +402,13 @@
     }
 
     /* SL -> Entry -> T1 Progress Bar */
-    .prog-wrap { display: flex; flex-direction: column; gap: 6px; }
+    .prog-wrap { display: flex; flex-direction: column; gap: 7px; }
     .prog-labels {
       display: flex; justify-content: space-between;
-      font-size: 0.72rem; font-family: var(--mono); color: var(--muted);
+      font-size: 0.78rem; font-family: var(--mono); color: var(--muted);
     }
     .prog-track {
-      position: relative; height: 10px; border-radius: 999px;
+      position: relative; height: 11px; border-radius: 999px;
       background: linear-gradient(90deg, rgba(239,83,80,0.28) 0%, rgba(239,83,80,0.18) 33.3%, rgba(38,166,154,0.18) 33.3%, rgba(38,166,154,0.38) 100%);
       border: 1px solid var(--border);
     }
@@ -418,7 +422,7 @@
       transform: translateX(-50%);
     }
     .prog-cmp-dot {
-      position: absolute; top: 50%; width: 14px; height: 14px;
+      position: absolute; top: 50%; width: 15px; height: 15px;
       border-radius: 50%; transform: translate(-50%, -50%);
       border: 2px solid #fff; box-shadow: 0 0 10px rgba(255,255,255,0.45);
     }
@@ -426,11 +430,11 @@
     .tc-foot {
       display: flex; flex-wrap: wrap; align-items: center;
       justify-content: space-between; gap: 8px;
-      font-size: 0.76rem; color: var(--muted);
-      border-top: 1px solid var(--border); padding-top: 10px;
+      font-size: 0.82rem; color: var(--muted);
+      border-top: 1px solid var(--border); padding-top: 11px;
     }
     .tv-link {
-      color: #60a5fa; font-weight: 600; font-size: 0.78rem;
+      color: #60a5fa; font-weight: 600; font-size: 0.84rem;
       display: inline-flex; align-items: center; gap: 4px;
     }
     .tv-link:hover { text-decoration: underline; }
@@ -443,15 +447,15 @@
       overflow: hidden;
     }
     .table-scroll { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     th {
-      text-align: left; font-size: 0.72rem; text-transform: uppercase;
+      text-align: left; font-size: 0.76rem; text-transform: uppercase;
       letter-spacing: 0.04em; color: var(--muted);
-      background: var(--surface-2); padding: 11px 12px;
+      background: var(--surface-2); padding: 12px 13px;
       border-bottom: 1px solid var(--border); white-space: nowrap;
     }
     td {
-      padding: 11px 12px; border-bottom: 1px solid rgba(38, 48, 66, 0.65);
+      padding: 12px 13px; border-bottom: 1px solid rgba(38, 48, 66, 0.65);
       vertical-align: middle; white-space: nowrap;
     }
     tr:last-child td { border-bottom: none; }
@@ -460,9 +464,9 @@
 
     /* Mini Box Position Bar in Radar */
     .box-mini {
-      position: relative; width: 92px; height: 7px;
+      position: relative; width: 96px; height: 7px;
       background: var(--surface-2); border: 1px solid var(--border);
-      border-radius: 999px; margin-top: 4px;
+      border-radius: 999px; margin-top: 5px;
     }
     .box-mini-dot {
       position: absolute; top: 50%; width: 8px; height: 8px;
@@ -470,49 +474,43 @@
       transform: translate(-50%, -50%);
     }
 
-    /* Analytics Grid */
+    /* Analytics Grid (full-width stacked like original readable view) */
     .charts-grid {
       display: grid;
-      grid-template-columns: 1.55fr 1fr;
-      gap: 14px;
-      margin-bottom: 18px;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-bottom: 20px;
     }
     .chart-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 18px;
     }
-    .chart-title { font-size: 0.86rem; font-weight: 700; margin-bottom: 12px; color: var(--text); }
-    .chart-box { position: relative; height: 240px; }
+    .chart-title { font-size: 0.96rem; font-weight: 700; margin-bottom: 14px; color: var(--text); }
+    .chart-box { position: relative; height: 270px; }
 
     .breakdown-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
     }
     .bk-tile {
       background: var(--surface-2); border: 1px solid var(--border);
-      border-radius: 9px; padding: 12px;
+      border-radius: 10px; padding: 14px 16px;
     }
-    .bk-head { font-size: 0.74rem; color: var(--muted); font-weight: 700; text-transform: uppercase; }
-    .bk-val { font-family: var(--mono); font-size: 1.15rem; font-weight: 800; margin: 4px 0; }
-    .bk-meta { font-size: 0.72rem; color: var(--muted); }
+    .bk-head { font-size: 0.78rem; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+    .bk-val { font-family: var(--mono); font-size: 1.3rem; font-weight: 800; margin: 5px 0; }
+    .bk-meta { font-size: 0.8rem; color: var(--muted); }
 
     .empty-box {
       background: var(--surface); border: 1px dashed var(--border);
       border-radius: var(--radius); padding: 28px 18px;
-      text-align: center; color: var(--muted); font-size: 0.88rem;
+      text-align: center; color: var(--muted); font-size: 0.9rem;
     }
     .hidden { display: none !important; }
 
-    @media (max-width: 1080px) {
-      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .charts-grid { grid-template-columns: 1fr; }
-      .funnel-grid { grid-template-columns: 1fr; }
-    }
     @media (max-width: 900px) {
-      .open-grid {
-        grid-template-columns: 1fr;
-      }
+      .open-grid { grid-template-columns: 1fr; }
+      .funnel-grid { grid-template-columns: 1fr; }
       .sidebar {
         position: fixed;
         left: 0;
@@ -531,6 +529,7 @@
     @media (max-width: 640px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .breakdown-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -573,15 +572,15 @@
       <nav class="sb-nav">
         <a class="sb-item" href="https://in.tradingview.com/" target="_blank" rel="noopener">
           <span class="sb-item-left"><span>📊</span><span class="sb-item-text">TradingView</span></span>
-          <span style="font-size:0.75rem;">↗</span>
+          <span style="font-size:0.78rem;">↗</span>
         </a>
         <a class="sb-item" href="https://web.dhan.co/" target="_blank" rel="noopener">
           <span class="sb-item-left"><span>⚡</span><span class="sb-item-text">Dhan Web</span></span>
-          <span style="font-size:0.75rem;">↗</span>
+          <span style="font-size:0.78rem;">↗</span>
         </a>
         <a class="sb-item" href="https://github.com/The-coder96" target="_blank" rel="noopener">
           <span class="sb-item-left"><span>🐙</span><span class="sb-item-text">GitHub Repos</span></span>
-          <span style="font-size:0.75rem;">↗</span>
+          <span style="font-size:0.78rem;">↗</span>
         </a>
       </nav>
 
@@ -1066,7 +1065,7 @@
                   <span class="badge ${sideCls}">${esc(t.side_label)}</span>
                   ${t1Badge}
                 </div>
-                <div style="font-size:0.75rem;color:var(--muted);margin-top:4px;">
+                <div style="font-size:0.8rem;color:var(--muted);margin-top:5px;">
                   Entered ${esc(shortDate(t.entry_ts))} · Vol ${Number(t.vol_ratio || 0).toFixed(2)}x · Score ${t.score}
                 </div>
               </div>
@@ -1157,15 +1156,15 @@
         return `
           <tr>
             <td>
-              <a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.86rem;font-weight:700;color:var(--text);">
+              <a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
                 ${esc(r.symbol)} <span style="color:#60a5fa;">↗</span>
               </a>
             </td>
             <td><span class="badge b-tf">${esc((r.timeframe || "").toUpperCase())}</span></td>
             <td class="mono">${inr(r.current_price)}</td>
-            <td class="mono ${edgeCls}"><strong>${Number(r.nearest_edge_pct || 0).toFixed(2)}%</strong> <span style="font-size:0.72rem;color:var(--muted);">to ${edgeArrow}</span></td>
+            <td class="mono ${edgeCls}"><strong>${Number(r.nearest_edge_pct || 0).toFixed(2)}%</strong> <span style="font-size:0.76rem;color:var(--muted);">to ${edgeArrow}</span></td>
             <td>
-              <div class="mono" style="font-size:0.78rem;">${inr(r.support)} – ${inr(r.resistance)}</div>
+              <div class="mono" style="font-size:0.84rem;">${inr(r.support)} – ${inr(r.resistance)}</div>
               <div class="box-mini" title="Price position inside channel: ${r.box_position_pct}%">
                 <div class="box-mini-dot" style="left:${r.box_position_pct}%;"></div>
               </div>
@@ -1259,13 +1258,13 @@
           },
           scales: {
             x: {
-              ticks: { color: "#8b98b0", font: { size: 11 } },
+              ticks: { color: "#8b98b0", font: { size: 12 } },
               grid: { color: "rgba(38, 48, 66, 0.35)" },
             },
             y: {
               ticks: {
                 color: "#8b98b0",
-                font: { size: 11 },
+                font: { size: 12 },
                 callback: (v) => `${v}%`,
               },
               grid: { color: "rgba(38, 48, 66, 0.45)" },
@@ -1306,7 +1305,7 @@
         return `
           <tr>
             <td>
-              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener" style="font-size:0.85rem;font-weight:700;color:var(--text);">
+              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
                 ${esc(t.symbol)} <span style="color:#60a5fa;">↗</span>
               </a>
             </td>
@@ -1320,7 +1319,7 @@
             <td class="mono">+${Number(t.peak_2w_pct || 0).toFixed(2)}%${t1Later}</td>
             <td><span class="badge ${reasonCls}">${esc(t.exit_reason || "CLOSED")}</span></td>
             <td class="mono">${t.bars_held}</td>
-            <td class="mono" style="color:var(--muted);font-size:0.76rem;">${esc(shortDate(t.exit_ts))}</td>
+            <td class="mono" style="color:var(--muted);font-size:0.82rem;">${esc(shortDate(t.exit_ts))}</td>
           </tr>
         `;
       }).join("");
@@ -1489,7 +1488,7 @@
                   <span class="tc-sym">${esc(t.symbol)}</span>
                   ${statusBadges}
                 </div>
-                <div style="font-size:0.75rem;color:var(--muted);margin-top:4px;">
+                <div style="font-size:0.8rem;color:var(--muted);margin-top:5px;">
                   BO ${esc(t.breakout_date)} ${esc(t.breakout_time_ist || "")} IST · Prev LH ${esc(t.lh_date || "—")} · ${t.days_held ?? 0}d held
                 </div>
               </div>
@@ -1575,20 +1574,20 @@
 
         const hasFund = isStock && (w.total_revenue != null || w.net_income != null || w.eps != null);
         const fundCell = hasFund
-          ? `<span style="font-size:0.77rem;color:var(--muted);">Rev <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.total_revenue))}</strong> · Net <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.net_income))}</strong> · EPS <strong class="mono" style="color:var(--text);">${w.eps != null ? inr(w.eps) : "—"}</strong></span>`
+          ? `<span style="font-size:0.82rem;color:var(--muted);">Rev <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.total_revenue))}</strong> · Net <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.net_income))}</strong> · EPS <strong class="mono" style="color:var(--text);">${w.eps != null ? inr(w.eps) : "—"}</strong></span>`
           : `<span style="color:var(--muted);">—</span>`;
 
         return `
           <tr>
             <td>
-              <a class="tv-link" href="${esc(tvHref)}" target="_blank" rel="noopener" style="font-size:0.86rem;font-weight:700;color:var(--text);">
+              <a class="tv-link" href="${esc(tvHref)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
                 ${esc(w.symbol)} <span style="color:#60a5fa;">↗</span>
               </a>${sectorBadge}
             </td>
             <td>${typeBadge}</td>
             <td class="mono">${priceFmt(w.current_price)}</td>
             <td class="mono pos"><strong>${priceFmt(w.target)}</strong></td>
-            <td class="mono ${distCls}"><strong>${dist.toFixed(2)}%</strong> <span style="font-size:0.72rem;color:var(--muted);">away</span></td>
+            <td class="mono ${distCls}"><strong>${dist.toFixed(2)}%</strong> <span style="font-size:0.76rem;color:var(--muted);">away</span></td>
             <td class="mono">${esc(w.lh_date || "—")} <span class="badge b-purple" style="margin-left:4px;">${Number(w.age_years || 0).toFixed(2)}Y</span></td>
             <td>${fundCell}</td>
           </tr>
@@ -1609,7 +1608,7 @@
 
       const f = funnel[m];
       const renderChips = (arr, isBo) => {
-        if (!arr || !arr.length) return `<span style="font-size:0.78rem;color:var(--muted);">None recorded for ${esc(m)}</span>`;
+        if (!arr || !arr.length) return `<span style="font-size:0.84rem;color:var(--muted);">None recorded for ${esc(m)}</span>`;
         return arr.map((sym) => {
           const shortSym = String(sym).includes(":") ? String(sym).split(":")[1] : sym;
           return `<a class="sym-chip ${isBo ? "bo" : ""}" href="${esc(tvLinkFromSymbol(sym))}" target="_blank" rel="noopener">${esc(shortSym)} <span style="opacity:0.65;">↗</span></a>`;
@@ -1653,7 +1652,7 @@
         return `
           <tr>
             <td>
-              <a class="tv-link" href="${esc(tvHref)}" target="_blank" rel="noopener" style="font-size:0.85rem;font-weight:700;color:var(--text);">
+              <a class="tv-link" href="${esc(tvHref)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
                 ${esc(t.symbol)} <span style="color:#60a5fa;">↗</span>
               </a>
             </td>
@@ -1664,7 +1663,7 @@
             <td class="mono"><span class="pos">${pct(t.mfe_pct)}</span> / <span class="neg">${pct(t.mae_pct)}</span></td>
             <td><span class="badge ${rCls}">${esc(t.exit_reason || t.status || "CLOSED")}</span></td>
             <td class="mono">${t.days_held ?? "—"}</td>
-            <td class="mono" style="color:var(--muted);font-size:0.76rem;">${esc(t.exit_date || "—")}</td>
+            <td class="mono" style="color:var(--muted);font-size:0.82rem;">${esc(t.exit_date || "—")}</td>
           </tr>
         `;
       }).join("");
