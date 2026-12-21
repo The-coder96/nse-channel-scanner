@@ -748,6 +748,7 @@
           <nav class="tabs" id="wdTabBar">
             <button class="tab-btn active" data-wdtab="overview">Overview</button>
             <button class="tab-btn" data-wdtab="open">Open Breakouts <span class="tab-count" id="wdCntOpen">0</span></button>
+            <button class="tab-btn" data-wdtab="radar">Daily Radar <span class="tab-count" id="wdCntRadar">0</span></button>
             <button class="tab-btn" data-wdtab="funnel">Monthly Funnel <span class="tab-count" id="wdCntFunnel">0</span></button>
             <button class="tab-btn" data-wdtab="closed">Closed Trades <span class="tab-count" id="wdCntClosed">0</span></button>
           </nav>
@@ -758,6 +759,43 @@
               <div class="section-title">🚀 Open Multi-Year Lifetime High Breakouts</div>
             </div>
             <div class="open-grid" id="wdOpenGrid"></div>
+          </section>
+
+          <!-- WATCHDOG DAILY SQUEEZE RADAR -->
+          <section class="section" id="secWdRadar">
+            <div class="section-head">
+              <div class="section-title">📡 Daily Squeeze Radar (Armed Today)</div>
+              <div class="controls">
+                <input class="input" id="wdRadarSearch" type="search" placeholder="Search symbol or sector..." />
+                <select class="select" id="wdRadarType">
+                  <option value="ALL">Stocks & Sectors</option>
+                  <option value="STOCK">Stocks Only</option>
+                  <option value="SECTOR">Sectors Only</option>
+                </select>
+                <select class="select" id="wdRadarSort">
+                  <option value="dist">Sort: Closest to ATH</option>
+                  <option value="age">Sort: Oldest LH Age</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-card">
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th>Type</th>
+                      <th>CMP</th>
+                      <th>ATH / Target</th>
+                      <th>Distance</th>
+                      <th>Prev LH / Age</th>
+                      <th>Fundamentals (Stocks)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="wdRadarBody"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
 
           <!-- WATCHDOG MONTHLY FUNNEL -->
@@ -808,30 +846,42 @@
 
   <script>
     const WATCHDOG_JSON_URL = "https://raw.githubusercontent.com/The-coder96/nse-breakout-watchdog/main/journal.json";
+    const WATCHDOG_WATCHLIST_URL = "https://raw.githubusercontent.com/The-coder96/nse-breakout-watchdog/main/watchlist.json";
 
     let ACTIVE_WS = "channel";
     let STATE = null;
     let WD_STATE = null;
+    let WD_WATCHLIST = [];
     let EQUITY_CHART = null;
     let ACTIVE_TAB = "overview";
     let WD_ACTIVE_TAB = "overview";
 
     const esc = (s) => {
-  const div = document.createElement("div");
-  div.textContent = String(s ?? "");
-  return div.innerHTML
-    .replace(/"/g, "\x26quot;")
-    .replace(/'/g, "\x26#39;");
-};
+      const div = document.createElement("div");
+      div.textContent = String(s ?? "");
+      return div.innerHTML
+        .replace(/"/g, "\x26quot;")
+        .replace(/'/g, "\x26#39;");
+    };
 
     const inr = (v) => {
       if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
       return "₹" + Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     };
 
+    const numFmt = (v) => {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      return Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+
     const cr = (v) => {
       if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
       return "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }) + " Cr";
+    };
+
+    const rawToCr = (v) => {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      return cr(Number(v) / 1e7);
     };
 
     const pct = (v, showSign = true) => {
@@ -901,7 +951,7 @@
         document.getElementById("pageSub").textContent = "1H Swing & 15m Intraday · Entry-Anchored 1:2 R:R · Option B Trailing Stop";
       } else {
         document.getElementById("pageTitle").textContent = "NSE Multi-Year Breakout Watchdog";
-        document.getElementById("pageSub").textContent = "Multi-Year Lifetime High Breakouts · Weekly Structure · MFE / MAE & Squeeze Funnel";
+        document.getElementById("pageSub").textContent = "Multi-Year Lifetime High Breakouts · Weekly Structure · Daily Squeeze Radar & Funnel";
         if (!WD_STATE) loadWatchdog();
       }
       closeMobileSidebar();
@@ -1311,6 +1361,7 @@
         b.classList.toggle("active", b.dataset.wdtab === WD_ACTIVE_TAB);
       });
       document.getElementById("secWdOpen").classList.toggle("hidden", WD_ACTIVE_TAB !== "overview" && WD_ACTIVE_TAB !== "open");
+      document.getElementById("secWdRadar").classList.toggle("hidden", WD_ACTIVE_TAB !== "overview" && WD_ACTIVE_TAB !== "radar");
       document.getElementById("secWdFunnel").classList.toggle("hidden", WD_ACTIVE_TAB !== "overview" && WD_ACTIVE_TAB !== "funnel");
       document.getElementById("secWdClosed").classList.toggle("hidden", WD_ACTIVE_TAB !== "overview" && WD_ACTIVE_TAB !== "closed");
     }
@@ -1319,7 +1370,7 @@
       return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSym)}&interval=1W`;
     }
 
-    function renderWatchdogKPIs(data) {
+    function renderWatchdogKPIs(data, watchlist) {
       const trades = data.trades || [];
       const openTrades = trades.filter((t) => String(t.status).toUpperCase() === "OPEN");
       const closedTrades = trades.filter((t) => String(t.status).toUpperCase() !== "OPEN");
@@ -1341,11 +1392,9 @@
       const hit2r = trades.filter((t) => t.hit_2r).length;
       const beArmed = openTrades.filter((t) => t.breakeven_armed).length;
 
-      const months = Object.keys(data.monthly_funnel || {}).sort();
-      const latestMonth = months[months.length - 1];
-      const latestFunnel = latestMonth ? data.monthly_funnel[latestMonth] : {};
-      const stSq = (latestFunnel.stock_squeezes || []).length;
-      const secSq = (latestFunnel.sector_squeezes || []).length;
+      const wl = Array.isArray(watchlist) ? watchlist : [];
+      const wlStocks = wl.filter((w) => String(w.item_type || "STOCK").toUpperCase() === "STOCK").length;
+      const wlSectors = wl.length - wlStocks;
 
       const cards = [
         {
@@ -1379,10 +1428,10 @@
           sub: `${beArmed} open at breakeven`,
         },
         {
-          label: `Squeezes (${latestMonth || "—"})`,
-          val: `${stSq + secSq}`,
-          cls: "",
-          sub: `${stSq} stocks · ${secSq} sectors`,
+          label: "Daily Radar (Armed)",
+          val: `${wl.length}`,
+          cls: wl.length > 0 ? "amber" : "",
+          sub: `${wlStocks} stocks · ${wlSectors} sectors`,
         },
       ];
 
@@ -1483,6 +1532,68 @@
       }).join("");
     }
 
+    function renderWatchdogRadar() {
+      const items = Array.isArray(WD_WATCHLIST) ? WD_WATCHLIST : [];
+      const q = document.getElementById("wdRadarSearch").value.trim().toUpperCase();
+      const typeFilter = document.getElementById("wdRadarType").value;
+      const sortBy = document.getElementById("wdRadarSort").value;
+
+      let filtered = items.filter((w) => {
+        const sym = String(w.symbol || "").toUpperCase();
+        const sec = String(w.sector || "").toUpperCase();
+        const typ = String(w.item_type || "STOCK").toUpperCase();
+        if (q && !sym.includes(q) && !sec.includes(q)) return false;
+        if (typeFilter !== "ALL" && typ !== typeFilter) return false;
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (sortBy === "age") return Number(b.age_years || 0) - Number(a.age_years || 0);
+        return Number(a.distance_pct ?? 999) - Number(b.distance_pct ?? 999);
+      });
+
+      const tbody = document.getElementById("wdRadarBody");
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No armed stocks or sectors in <code>watchlist.json</code> match this filter.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((w) => {
+        const isStock = String(w.item_type || "STOCK").toUpperCase() === "STOCK";
+        const tvHref = tvLinkFromSymbol(w.tv_symbol || `NSE:${w.symbol}`);
+        const priceFmt = isStock ? inr : numFmt;
+        const dist = Number(w.distance_pct || 0);
+        const distCls = dist <= 3.0 ? "amber" : "";
+        const sectorBadge = w.sector
+          ? ` <span class="badge b-neutral">${esc(w.sector)}</span>`
+          : "";
+        const typeBadge = isStock
+          ? `<span class="badge b-tf">STOCK</span>`
+          : `<span class="badge b-purple">SECTOR</span>`;
+
+        const hasFund = isStock && (w.total_revenue != null || w.net_income != null || w.eps != null);
+        const fundCell = hasFund
+          ? `<span style="font-size:0.75rem;color:var(--muted);">Rev <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.total_revenue))}</strong> · Net <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.net_income))}</strong> · EPS <strong class="mono" style="color:var(--text);">${w.eps != null ? inr(w.eps) : "—"}</strong></span>`
+          : `<span style="color:var(--muted);">—</span>`;
+
+        return `
+          <tr>
+            <td>
+              <a class="tv-link" href="${esc(tvHref)}" target="_blank" rel="noopener" style="font-size:0.86rem;font-weight:700;color:var(--text);">
+                ${esc(w.symbol)} <span style="color:#60a5fa;">↗</span>
+              </a>${sectorBadge}
+            </td>
+            <td>${typeBadge}</td>
+            <td class="mono">${priceFmt(w.current_price)}</td>
+            <td class="mono pos"><strong>${priceFmt(w.target)}</strong></td>
+            <td class="mono ${distCls}"><strong>${dist.toFixed(2)}%</strong> <span style="font-size:0.72rem;color:var(--muted);">away</span></td>
+            <td class="mono">${esc(w.lh_date || "—")} <span class="badge b-purple" style="margin-left:4px;">${Number(w.age_years || 0).toFixed(2)}Y</span></td>
+            <td>${fundCell}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
     function renderWatchdogFunnel() {
       const funnel = (WD_STATE && WD_STATE.monthly_funnel) ? WD_STATE.monthly_funnel : {};
       const sel = document.getElementById("wdMonthSelect");
@@ -1504,7 +1615,7 @@
       };
 
       const cards = [
-        { title: "📌 Stock Squeezes (Radar)", items: f.stock_squeezes || [], isBo: false },
+        { title: "📌 Stock Squeezes (Month)", items: f.stock_squeezes || [], isBo: false },
         { title: "🚀 Stock Breakouts", items: f.stock_breakouts || [], isBo: true },
         { title: "🧭 Sector Squeezes", items: f.sector_squeezes || [], isBo: false },
         { title: "⚡ Sector Breakouts", items: f.sector_breakouts || [], isBo: true },
@@ -1560,9 +1671,15 @@
     async function loadWatchdog() {
       const errEl = document.getElementById("wdBannerError");
       try {
-        const res = await fetch(`${WATCHDOG_JSON_URL}?t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        WD_STATE = await res.json();
+        const ts = Date.now();
+        const [jRes, wRes] = await Promise.all([
+          fetch(`${WATCHDOG_JSON_URL}?t=${ts}`, { cache: "no-store" }),
+          fetch(`${WATCHDOG_WATCHLIST_URL}?t=${ts}`, { cache: "no-store" }).catch(() => null),
+        ]);
+        if (!jRes.ok) throw new Error(`HTTP ${jRes.status}`);
+        WD_STATE = await jRes.json();
+        WD_WATCHLIST = (wRes && wRes.ok) ? await wRes.json() : [];
+        if (!Array.isArray(WD_WATCHLIST)) WD_WATCHLIST = [];
         errEl.classList.add("hidden");
 
         const trades = WD_STATE.trades || [];
@@ -1580,12 +1697,14 @@
 
         document.getElementById("syncWdDate").textContent = WD_STATE.meta?.last_updated || "Pending";
         document.getElementById("wdCntOpen").textContent = openCount;
+        document.getElementById("wdCntRadar").textContent = WD_WATCHLIST.length;
         document.getElementById("wdCntFunnel").textContent = funnelCount;
         document.getElementById("wdCntClosed").textContent = closedCount;
         document.getElementById("sbCntWatchdog").textContent = openCount;
 
-        renderWatchdogKPIs(WD_STATE);
+        renderWatchdogKPIs(WD_STATE, WD_WATCHLIST);
         renderWatchdogOpen(trades);
+        renderWatchdogRadar();
         renderWatchdogFunnel();
         renderWatchdogClosed();
         applyWdTabVisibility();
@@ -1648,6 +1767,10 @@
       document.getElementById(id).addEventListener("change", renderClosedTrades);
     });
 
+    ["wdRadarSearch", "wdRadarType", "wdRadarSort"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", renderWatchdogRadar);
+      document.getElementById(id).addEventListener("change", renderWatchdogRadar);
+    });
     document.getElementById("wdMonthSelect").addEventListener("change", renderWatchdogFunnel);
     document.getElementById("wdClosedSearch").addEventListener("input", renderWatchdogClosed);
 
