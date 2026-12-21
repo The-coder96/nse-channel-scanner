@@ -294,17 +294,17 @@
     .neg { color: var(--red); }
     .amber { color: var(--amber); }
 
-    /* Open Trade Cards */
+    /* Open Trade Cards (2 per row for clear readability) */
     .open-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(370px, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
     }
     .trade-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 18px;
       display: flex; flex-direction: column; gap: 14px;
     }
     .trade-card.t1-active {
@@ -313,24 +313,24 @@
     }
     .tc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
     .tc-sym-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .tc-sym { font-size: 1.12rem; font-weight: 800; letter-spacing: -0.01em; }
-    .tc-pnl { font-family: var(--mono); font-size: 1.2rem; font-weight: 800; text-align: right; }
-    .tc-pnl-sub { font-size: 0.72rem; color: var(--muted); text-align: right; }
+    .tc-sym { font-size: 1.18rem; font-weight: 800; letter-spacing: -0.01em; }
+    .tc-pnl { font-family: var(--mono); font-size: 1.25rem; font-weight: 800; text-align: right; }
+    .tc-pnl-sub { font-size: 0.74rem; color: var(--muted); text-align: right; }
 
     .price-grid {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px; background: var(--surface-2);
-      border: 1px solid var(--border); border-radius: 9px; padding: 10px;
+      gap: 10px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 9px; padding: 12px;
     }
     .pg-item { display: flex; flex-direction: column; gap: 2px; }
-    .pg-lbl { font-size: 0.67rem; text-transform: uppercase; color: var(--muted); }
-    .pg-val { font-family: var(--mono); font-size: 0.88rem; font-weight: 700; }
-    .pg-sub { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); }
+    .pg-lbl { font-size: 0.69rem; text-transform: uppercase; color: var(--muted); }
+    .pg-val { font-family: var(--mono); font-size: 0.94rem; font-weight: 700; }
+    .pg-sub { font-family: var(--mono); font-size: 0.71rem; color: var(--muted); }
     .copy-sl {
-      margin-top: 3px; width: fit-content;
+      margin-top: 4px; width: fit-content;
       background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35);
-      color: var(--amber); border-radius: 5px; padding: 2px 6px;
-      font-size: 0.66rem; font-weight: 700; cursor: pointer;
+      color: var(--amber); border-radius: 5px; padding: 2px 7px;
+      font-size: 0.68rem; font-weight: 700; cursor: pointer;
     }
     .copy-sl:hover { background: rgba(245, 158, 11, 0.25); }
 
@@ -338,13 +338,13 @@
     .fund-strip {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 14px;
-      font-size: 0.72rem;
+      gap: 8px 16px;
+      font-size: 0.75rem;
       color: var(--muted);
       background: rgba(255, 255, 255, 0.02);
       border: 1px solid rgba(38, 48, 66, 0.7);
       border-radius: 8px;
-      padding: 8px 10px;
+      padding: 9px 12px;
     }
     .fund-strip strong { color: var(--text); font-family: var(--mono); font-weight: 600; }
 
@@ -401,7 +401,7 @@
     .prog-wrap { display: flex; flex-direction: column; gap: 6px; }
     .prog-labels {
       display: flex; justify-content: space-between;
-      font-size: 0.7rem; font-family: var(--mono); color: var(--muted);
+      font-size: 0.72rem; font-family: var(--mono); color: var(--muted);
     }
     .prog-track {
       position: relative; height: 10px; border-radius: 999px;
@@ -426,11 +426,11 @@
     .tc-foot {
       display: flex; flex-wrap: wrap; align-items: center;
       justify-content: space-between; gap: 8px;
-      font-size: 0.74rem; color: var(--muted);
+      font-size: 0.76rem; color: var(--muted);
       border-top: 1px solid var(--border); padding-top: 10px;
     }
     .tv-link {
-      color: #60a5fa; font-weight: 600; font-size: 0.76rem;
+      color: #60a5fa; font-weight: 600; font-size: 0.78rem;
       display: inline-flex; align-items: center; gap: 4px;
     }
     .tv-link:hover { text-decoration: underline; }
@@ -443,9 +443,9 @@
       overflow: hidden;
     }
     .table-scroll { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th {
-      text-align: left; font-size: 0.71rem; text-transform: uppercase;
+      text-align: left; font-size: 0.72rem; text-transform: uppercase;
       letter-spacing: 0.04em; color: var(--muted);
       background: var(--surface-2); padding: 11px 12px;
       border-bottom: 1px solid var(--border); white-space: nowrap;
@@ -510,6 +510,9 @@
       .funnel-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 900px) {
+      .open-grid {
+        grid-template-columns: 1fr;
+      }
       .sidebar {
         position: fixed;
         left: 0;
@@ -527,7 +530,6 @@
     }
     @media (max-width: 640px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .open-grid { grid-template-columns: 1fr; }
       .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
@@ -1064,7 +1066,7 @@
                   <span class="badge ${sideCls}">${esc(t.side_label)}</span>
                   ${t1Badge}
                 </div>
-                <div style="font-size:0.73rem;color:var(--muted);margin-top:4px;">
+                <div style="font-size:0.75rem;color:var(--muted);margin-top:4px;">
                   Entered ${esc(shortDate(t.entry_ts))} · Vol ${Number(t.vol_ratio || 0).toFixed(2)}x · Score ${t.score}
                 </div>
               </div>
@@ -1487,7 +1489,7 @@
                   <span class="tc-sym">${esc(t.symbol)}</span>
                   ${statusBadges}
                 </div>
-                <div style="font-size:0.73rem;color:var(--muted);margin-top:4px;">
+                <div style="font-size:0.75rem;color:var(--muted);margin-top:4px;">
                   BO ${esc(t.breakout_date)} ${esc(t.breakout_time_ist || "")} IST · Prev LH ${esc(t.lh_date || "—")} · ${t.days_held ?? 0}d held
                 </div>
               </div>
@@ -1573,7 +1575,7 @@
 
         const hasFund = isStock && (w.total_revenue != null || w.net_income != null || w.eps != null);
         const fundCell = hasFund
-          ? `<span style="font-size:0.75rem;color:var(--muted);">Rev <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.total_revenue))}</strong> · Net <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.net_income))}</strong> · EPS <strong class="mono" style="color:var(--text);">${w.eps != null ? inr(w.eps) : "—"}</strong></span>`
+          ? `<span style="font-size:0.77rem;color:var(--muted);">Rev <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.total_revenue))}</strong> · Net <strong class="mono" style="color:var(--text);">${esc(rawToCr(w.net_income))}</strong> · EPS <strong class="mono" style="color:var(--text);">${w.eps != null ? inr(w.eps) : "—"}</strong></span>`
           : `<span style="color:var(--muted);">—</span>`;
 
         return `
