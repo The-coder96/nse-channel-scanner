@@ -1,1 +1,24 @@
-[]
+[
+    {
+        "key": "NSE:BEL|15m",
+        "symbol": "BEL",
+        "segment": "F&O",
+        "tv_symbol": "NSE:BEL",
+        "yf_symbol": "BEL.NS",
+        "timeframe": "15m",
+        "tv_interval": "15",
+        "resistance": 427.25,
+        "support": 419.33,
+        "current_price": 425.4,
+        "height_pct": 1.89,
+        "bars": 185,
+        "touches": 8,
+        "score": 80.6,
+        "avg_vol": 325620.82,
+        "dist_res_pct": 0.43,
+        "dist_sup_pct": 1.43,
+        "nearest_edge_pct": 0.43,
+        "nearest_edge": "Resistance",
+        "box_start_ts": "2026-12-11T13:00:00+05:30"
+    }
+]

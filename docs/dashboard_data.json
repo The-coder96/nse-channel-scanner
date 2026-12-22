@@ -1,10 +1,10 @@
 {
   "meta": {
-    "generated_at_iso": "2026-12-22T15:31:36.242595+05:30",
-    "generated_at_ist": "22 Dec 2026, 03:31 PM IST",
-    "last_source": "watchdog",
+    "generated_at_iso": "2026-12-22T16:30:54.419429+05:30",
+    "generated_at_ist": "22 Dec 2026, 04:30 PM IST",
+    "last_source": "scanner",
     "last_watchdog_sync_ist": "22 Dec 2026, 03:31 PM IST",
-    "last_scanner_sync_ist": "21 Dec 2026, 04:30 PM IST",
+    "last_scanner_sync_ist": "22 Dec 2026, 04:30 PM IST",
     "universe": "NSE F&O Only"
   },
   "summary": {
@@ -27,9 +27,9 @@
     "all_net_mtm_pct": 4.86,
     "t1_hit_count": 2,
     "t1_hit_rate_pct": 18.2,
-    "radar_count": 0,
+    "radar_count": 1,
     "radar_1h_count": 0,
-    "radar_15m_count": 0,
+    "radar_15m_count": 1,
     "stopped_then_t1_2w_count": 3
   },
   "breakdowns": {
@@ -371,7 +371,30 @@
       "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABSE&interval=60"
     }
   ],
-  "radar": [],
+  "radar": [
+    {
+      "key": "NSE:BEL|15m",
+      "symbol": "BEL",
+      "segment": "F&O",
+      "timeframe": "15m",
+      "current_price": 425.4,
+      "resistance": 427.25,
+      "support": 419.33,
+      "height_pct": 1.89,
+      "bars": 185,
+      "touches": 8,
+      "score": 80.6,
+      "dist_res_pct": 0.43,
+      "dist_sup_pct": 1.43,
+      "nearest_edge": "Resistance",
+      "nearest_edge_pct": 0.43,
+      "box_position_pct": 76.6,
+      "days_in_zone": 1,
+      "first_alert_date": "2026-12-22",
+      "is_reentry": false,
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABEL&interval=15"
+    }
+  ],
   "closed_trades": [
     {
       "trade_id": "PAYTM|15m|20261218_1500",
