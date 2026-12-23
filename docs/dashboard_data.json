@@ -1,10 +1,10 @@
 {
   "meta": {
-    "generated_at_iso": "2026-12-23T15:31:39.340809+05:30",
-    "generated_at_ist": "23 Dec 2026, 03:31 PM IST",
-    "last_source": "watchdog",
+    "generated_at_iso": "2026-12-23T16:31:05.112549+05:30",
+    "generated_at_ist": "23 Dec 2026, 04:31 PM IST",
+    "last_source": "scanner",
     "last_watchdog_sync_ist": "23 Dec 2026, 03:31 PM IST",
-    "last_scanner_sync_ist": "22 Dec 2026, 04:30 PM IST",
+    "last_scanner_sync_ist": "23 Dec 2026, 04:31 PM IST",
     "universe": "NSE F&O Only"
   },
   "summary": {
@@ -27,9 +27,9 @@
     "all_net_mtm_pct": 4.21,
     "t1_hit_count": 2,
     "t1_hit_rate_pct": 16.7,
-    "radar_count": 0,
-    "radar_1h_count": 0,
-    "radar_15m_count": 0,
+    "radar_count": 2,
+    "radar_1h_count": 1,
+    "radar_15m_count": 1,
     "stopped_then_t1_2w_count": 3
   },
   "breakdowns": {
@@ -416,7 +416,52 @@
       "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABEL&interval=15"
     }
   ],
-  "radar": [],
+  "radar": [
+    {
+      "key": "NSE:DIXON|1h",
+      "symbol": "DIXON",
+      "segment": "F&O",
+      "timeframe": "1h",
+      "current_price": 12368.0,
+      "resistance": 12827.5,
+      "support": 12328.0,
+      "height_pct": 4.05,
+      "bars": 71,
+      "touches": 6,
+      "score": 78.0,
+      "dist_res_pct": 3.72,
+      "dist_sup_pct": 0.32,
+      "nearest_edge": "Support",
+      "nearest_edge_pct": 0.32,
+      "box_position_pct": 8.0,
+      "days_in_zone": 1,
+      "first_alert_date": "2026-12-23",
+      "is_reentry": false,
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ADIXON&interval=60"
+    },
+    {
+      "key": "NSE:BEL|15m",
+      "symbol": "BEL",
+      "segment": "F&O",
+      "timeframe": "15m",
+      "current_price": 422.0,
+      "resistance": 427.2,
+      "support": 418.81,
+      "height_pct": 2.0,
+      "bars": 224,
+      "touches": 9,
+      "score": 79.0,
+      "dist_res_pct": 1.23,
+      "dist_sup_pct": 0.76,
+      "nearest_edge": "Support",
+      "nearest_edge_pct": 0.76,
+      "box_position_pct": 38.0,
+      "days_in_zone": 1,
+      "first_alert_date": "2026-12-23",
+      "is_reentry": false,
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABEL&interval=15"
+    }
+  ],
   "closed_trades": [
     {
       "trade_id": "PAYTM|15m|20261218_1500",

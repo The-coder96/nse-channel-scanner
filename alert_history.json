@@ -99,5 +99,29 @@
         "reentered_today": false,
         "resistance": 1835.45,
         "support": 1770.2
+    },
+    "NSE:DIXON|1h": {
+        "symbol": "DIXON",
+        "segment": "F&O",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-23",
+        "last_seen_date": "2026-12-23",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 12827.5,
+        "support": 12328.0
+    },
+    "NSE:BEL|15m": {
+        "symbol": "BEL",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-23",
+        "last_seen_date": "2026-12-23",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 427.2,
+        "support": 418.81
     }
 }
