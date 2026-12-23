@@ -1,10 +1,10 @@
-name: Channel Watchlist Scanner (1H & 15m)
+name: Intraday & Swing Channel Watchdog
 
 on:
   workflow_dispatch: # Manual trigger now; cron-job.org API trigger later
     inputs:
       bypass_guards:
-        description: 'Bypass weekend & holiday guards (for manual testing)'
+        description: 'Bypass market-hours & holiday guards (for manual testing)'
         required: false
         default: 'false'
         type: choice
@@ -20,9 +20,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  scan-channels:
+  check-breakouts:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -36,26 +36,29 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Run 1H & 15m Channel Scanner
+      - name: Run Channel Breakout Watchdog
         env:
-          DISCORD_WATCHLIST_WEBHOOK: ${{ secrets.DISCORD_WATCHLIST_WEBHOOK }}
+          DISCORD_BREAKOUT_WEBHOOK: ${{ secrets.DISCORD_BREAKOUT_WEBHOOK }}
+          DISCORD_JOURNAL_WEBHOOK: ${{ secrets.DISCORD_JOURNAL_WEBHOOK }}
           DISCORD_BUG_WEBHOOK: ${{ secrets.DISCORD_BUG_WEBHOOK }}
           TV_USERNAME: ${{ secrets.TV_USERNAME }}
           TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
           BYPASS_GUARDS: ${{ inputs.bypass_guards || 'false' }}
-        run: python scanner.py
+        run: python watchdog.py
 
-      - name: Commit Auto-Generated Watchlist, History & Dashboard Data
+      - name: Commit Updated Watchlist, History, Trade Journal & Dashboard Data
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           if [ -f watchlist.json ]; then git add watchlist.json; fi
           if [ -f alert_history.json ]; then git add alert_history.json; fi
+          if [ -f trade_journal.csv ]; then git add trade_journal.csv; fi
           if [ -f docs/dashboard_data.json ]; then git add docs/dashboard_data.json; fi
+          if [ -f docs/live_charts.json ]; then git add docs/live_charts.json; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist, alert history, or dashboard data. Skipping commit and push."
+            echo "No changes to watchlist, alert history, trade journal, dashboard data, or live charts. Skipping commit and push."
           else
-            git commit -m "Scanner: Update F&O watchlist, alert history, and dashboard data"
+            git commit -m "Watchdog: Update watchlist, trade journal, dashboard data, and live charts"
             git pull --rebase origin main
             git push
           fi
