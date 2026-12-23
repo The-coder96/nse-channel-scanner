@@ -429,15 +429,168 @@
 
     .tc-foot {
       display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 8px;
+      justify-content: space-between; gap: 10px;
       font-size: 0.82rem; color: var(--muted);
       border-top: 1px solid var(--border); padding-top: 11px;
+    }
+    .tc-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .live-chart-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--blue-bg);
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      color: #93c5fd;
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .live-chart-btn:hover {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
     }
     .tv-link {
       color: #60a5fa; font-weight: 600; font-size: 0.84rem;
       display: inline-flex; align-items: center; gap: 4px;
     }
     .tv-link:hover { text-decoration: underline; }
+
+    /* Live Trade Chart Modal */
+    .lc-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 14, 0.78);
+      backdrop-filter: blur(4px);
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .lc-modal {
+      width: min(1140px, 100%);
+      max-height: 92vh;
+      background: #121722;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .lc-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 16px;
+      background: #161b26;
+      border-bottom: 1px solid var(--border);
+    }
+    .lc-title-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .lc-title {
+      font-family: var(--mono);
+      font-size: 1rem;
+      font-weight: 800;
+      color: #fff;
+    }
+    .lc-meta {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .lc-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+    .lc-ctrl-btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .lc-ctrl-btn:hover { border-color: var(--blue); color: #fff; }
+    .lc-canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: min(64vh, 560px);
+      min-height: 360px;
+      background: #0d1118;
+      touch-action: none;
+      user-select: none;
+    }
+    .lc-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+    .lc-ohlc-hud {
+      position: absolute;
+      top: 10px;
+      left: 14px;
+      pointer-events: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      background: rgba(15, 19, 26, 0.82);
+      border: 1px solid rgba(38, 48, 66, 0.75);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .lc-ohlc-hud strong { color: var(--text); }
+    .lc-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: 10px 16px;
+      background: #161b26;
+      border-top: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .lc-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--mono);
+    }
+    .lc-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
 
     /* Tables */
     .table-card {
@@ -530,6 +683,8 @@
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .breakdown-grid { grid-template-columns: 1fr; }
+      .lc-backdrop { padding: 8px; }
+      .lc-canvas-wrap { height: 55vh; min-height: 300px; }
     }
   </style>
 </head>
@@ -845,12 +1000,45 @@
     </div>
   </div>
 
+  <!-- LIVE TRADE CHART MODAL -->
+  <div class="lc-backdrop hidden" id="lcBackdrop" role="dialog" aria-modal="true" aria-labelledby="lcTitle">
+    <div class="lc-modal">
+      <div class="lc-head">
+        <div>
+          <div class="lc-title-wrap">
+            <span class="lc-title" id="lcTitle">NSE:SYMBOL</span>
+            <span id="lcBadges"></span>
+          </div>
+          <div class="lc-meta" id="lcMeta"></div>
+        </div>
+        <div class="lc-controls">
+          <button class="lc-ctrl-btn" id="lcZoomIn" type="button" title="Zoom In">＋</button>
+          <button class="lc-ctrl-btn" id="lcZoomOut" type="button" title="Zoom Out">－</button>
+          <button class="lc-ctrl-btn" id="lcReset" type="button" title="Reset View">Reset</button>
+          <a class="lc-ctrl-btn" id="lcTvLink" href="#" target="_blank" rel="noopener" style="color:#60a5fa;">TradingView ↗</a>
+          <button class="lc-ctrl-btn" id="lcClose" type="button" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="lc-canvas-wrap" id="lcCanvasWrap">
+        <canvas class="lc-canvas" id="lcCanvas"></canvas>
+        <div class="lc-ohlc-hud" id="lcHud"></div>
+      </div>
+
+      <div class="lc-foot">
+        <div class="lc-legend" id="lcLegend"></div>
+        <div id="lcUpdated">Scroll to zoom · Drag to pan · Hover for OHLC (IST)</div>
+      </div>
+    </div>
+  </div>
+
   <script>
     const WATCHDOG_JSON_URL = "https://raw.githubusercontent.com/The-coder96/nse-breakout-watchdog/main/journal.json";
     const WATCHDOG_WATCHLIST_URL = "https://raw.githubusercontent.com/The-coder96/nse-breakout-watchdog/main/watchlist.json";
 
     let ACTIVE_WS = "channel";
     let STATE = null;
+    let LIVE_CHARTS = null;
     let WD_STATE = null;
     let WD_WATCHLIST = [];
     let EQUITY_CHART = null;
@@ -903,6 +1091,28 @@
       });
     };
 
+    const IST_FMT = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+
+    function fmtUnixIST(unixSec) {
+      if (!unixSec) return "—";
+      return IST_FMT.format(new Date(unixSec * 1000)).replace(",", "");
+    }
+
+    function fmtVol(v) {
+      const n = Number(v || 0);
+      if (n >= 1e7) return (n / 1e7).toFixed(2) + "Cr";
+      if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+      return String(Math.round(n));
+    }
+
     function copyText(val, btnEl) {
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(String(val)).then(() => {
@@ -910,6 +1120,676 @@
         btnEl.textContent = "Copied!";
         setTimeout(() => { btnEl.textContent = orig; }, 1200);
       }).catch(() => {});
+    }
+
+    // ---------------------------------------------------------
+    // LIVE TRADE CHART MODAL ENGINE (ZERO-DEP HIGH-DPI CANVAS)
+    // ---------------------------------------------------------
+    const LC = {
+      open: false,
+      key: null,
+      chart: null,
+      tvUrl: "#",
+      viewStart: 0,
+      viewEnd: 100,
+      rightPad: 8,
+      hoverIdx: -1,
+      hoverX: -1,
+      hoverY: -1,
+      dragging: false,
+      dragStartX: 0,
+      dragViewStart: 0,
+      dragViewEnd: 0,
+    };
+
+    function findLiveChartKey(trade) {
+      const map = LIVE_CHARTS && LIVE_CHARTS.charts ? LIVE_CHARTS.charts : null;
+      if (!map) return null;
+      if (trade.trade_id && map[trade.trade_id]) return trade.trade_id;
+      const sym = String(trade.symbol || "").toUpperCase();
+      const tf = String(trade.timeframe || "").toLowerCase();
+      const match = Object.keys(map).find((k) => {
+        const c = map[k];
+        return c && String(c.symbol || "").toUpperCase() === sym && String(c.timeframe || "").toLowerCase() === tf;
+      });
+      return match || null;
+    }
+
+    function resetLiveChartView() {
+      if (!LC.chart || !LC.chart.candles || !LC.chart.candles.length) return;
+      const n = LC.chart.candles.length;
+      LC.viewStart = 0;
+      LC.viewEnd = n + LC.rightPad;
+      drawLiveChart();
+    }
+
+    function zoomLiveChart(factor, anchorRatio = 0.5) {
+      if (!LC.chart || !LC.chart.candles || !LC.chart.candles.length) return;
+      const n = LC.chart.candles.length;
+      const maxEnd = n + LC.rightPad;
+      const span = LC.viewEnd - LC.viewStart;
+      const newSpan = Math.max(18, Math.min(maxEnd, span * factor));
+      const anchor = LC.viewStart + span * anchorRatio;
+      let s = anchor - newSpan * anchorRatio;
+      let e = s + newSpan;
+      if (s < 0) { e -= s; s = 0; }
+      if (e > maxEnd) { s = Math.max(0, s - (e - maxEnd)); e = maxEnd; }
+      LC.viewStart = s;
+      LC.viewEnd = e;
+      drawLiveChart();
+    }
+
+    function openLiveChartModal(key, tvUrl) {
+      const ch = LIVE_CHARTS && LIVE_CHARTS.charts ? LIVE_CHARTS.charts[key] : null;
+      if (!ch) return;
+
+      LC.open = true;
+      LC.key = key;
+      LC.chart = ch;
+      LC.tvUrl = tvUrl || `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(ch.symbol)}`;
+      LC.hoverIdx = -1;
+      LC.hoverX = -1;
+      LC.hoverY = -1;
+
+      const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
+      const dirTxt = isLong ? "LONG BREAKOUT" : "SHORT BREAKDOWN";
+      const pnlCls = clsSign(ch.return_pct);
+
+      document.getElementById("lcTitle").textContent = `NSE:${ch.symbol} · ${String(ch.timeframe || "").toUpperCase()}`;
+      document.getElementById("lcBadges").innerHTML = `
+        <span class="badge ${isLong ? "b-long" : "b-short"}">${dirTxt}</span>
+        ${ch.t1_hit ? `<span class="badge b-t1">🎯 T1 HIT · TRAIL ACTIVE</span>` : ""}
+        <span class="badge b-neutral ${pnlCls}" style="font-family:var(--mono);">${pct(ch.return_pct)}</span>
+      `;
+      document.getElementById("lcMeta").textContent =
+        `Score ${Number(ch.score || 0).toFixed(1)}/100 · Entry ${inr(ch.entry_price)} · CMP ${inr(ch.cmp)} · T1 ${inr(ch.target1_price)} · ${ch.t1_hit ? "Trail SL" : "SL"} ${inr(ch.active_sl)} · ${ch.bars_held} bars`;
+
+      document.getElementById("lcTvLink").href = LC.tvUrl;
+      document.getElementById("lcLegend").innerHTML = `
+        <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
+        <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
+        <span><i class="lc-dot" style="background:#3b82f6;"></i>Entry ${inr(ch.entry_price)}</span>
+        <span><i class="lc-dot" style="background:#26a69a;opacity:0.65;"></i>T1 ${inr(ch.target1_price)}</span>
+        <span><i class="lc-dot" style="background:#ef5350;opacity:0.65;"></i>SL ${inr(ch.sl_price)}</span>
+        ${ch.t1_hit ? `<span><i class="lc-dot" style="background:#f59e0b;"></i>Trail ${inr(ch.active_sl)}</span>` : ""}
+      `;
+      const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
+      document.getElementById("lcUpdated").textContent = upd
+        ? `${upd} · Scroll to zoom · Drag to pan`
+        : "Scroll to zoom · Drag to pan";
+
+      document.getElementById("lcBackdrop").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      resetLiveChartView();
+      requestAnimationFrame(drawLiveChart);
+    }
+
+    function closeLiveChartModal() {
+      LC.open = false;
+      LC.dragging = false;
+      document.getElementById("lcBackdrop").classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    function updateLcHud(bar) {
+      const hud = document.getElementById("lcHud");
+      if (!bar) { hud.innerHTML = ""; return; }
+      const [ts, o, h, l, c, v] = bar;
+      const chg = o > 0 ? ((c - o) / o) * 100 : 0;
+      const chgCls = chg >= 0 ? "pos" : "neg";
+      hud.innerHTML = `
+        <span><strong>${esc(fmtUnixIST(ts))} IST</strong></span>
+        <span>O <strong>${numFmt(o)}</strong></span>
+        <span>H <strong>${numFmt(h)}</strong></span>
+        <span>L <strong>${numFmt(l)}</strong></span>
+        <span>C <strong class="${chgCls}">${numFmt(c)}</strong> <span class="${chgCls}">(${pct(chg)})</span></span>
+        <span>Vol <strong>${esc(fmtVol(v))}</strong></span>
+      `;
+    }
+
+    function drawRoundedRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawLiveChart() {
+      if (!LC.open || !LC.chart) return;
+      const wrap = document.getElementById("lcCanvasWrap");
+      const canvas = document.getElementById("lcCanvas");
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const W = rect.width;
+      const H = rect.height;
+      const ch = LC.chart;
+      const candles = ch.candles || [];
+      if (candles.length < 2) {
+        ctx.fillStyle = "#0d1118";
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = "#8b98b0";
+        ctx.font = "14px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("Not enough candle data yet for this trade.", W / 2, H / 2);
+        return;
+      }
+
+      const padL = 14;
+      const padR = 84;
+      const padT = 18;
+      const padB = 28;
+      const plotW = W - padL - padR;
+      const totalPlotH = H - padT - padB;
+      const volH = Math.max(54, Math.round(totalPlotH * 0.19));
+      const priceH = totalPlotH - volH - 12;
+      const priceBottom = padT + priceH;
+      const volTop = priceBottom + 12;
+      const volBottom = padT + totalPlotH;
+
+      // Clear background
+      ctx.fillStyle = "#0d1118";
+      ctx.fillRect(0, 0, W, H);
+
+      const n = candles.length;
+      const vStart = LC.viewStart;
+      const vEnd = LC.viewEnd;
+      const span = Math.max(1, vEnd - vStart);
+      const stepX = plotW / span;
+      const xOf = (idx) => padL + (idx - vStart + 0.5) * stepX;
+
+      const i0 = Math.max(0, Math.floor(vStart));
+      const i1 = Math.min(n - 1, Math.ceil(vEnd));
+
+      // Locate box start & entry candle indices
+      let boxStartIdx = 0;
+      for (let i = 0; i < n; i++) {
+        if (candles[i][0] >= ch.box_start_unix) { boxStartIdx = i; break; }
+      }
+      let entryIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < n; i++) {
+        const d = Math.abs(candles[i][0] - ch.entry_unix);
+        if (d < bestDist) { bestDist = d; entryIdx = i; }
+      }
+
+      // Compute Y range across visible candles + key trade levels
+      let pMin = Infinity;
+      let pMax = -Infinity;
+      let vMax = 1;
+      for (let i = i0; i <= i1; i++) {
+        const b = candles[i];
+        if (b[3] < pMin) pMin = b[3];
+        if (b[2] > pMax) pMax = b[2];
+        if (b[5] > vMax) vMax = b[5];
+      }
+      const keyLevels = [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price, ch.active_sl, ch.cmp];
+      keyLevels.forEach((lv) => {
+        if (lv !== null && lv !== undefined && !Number.isNaN(Number(lv))) {
+          const val = Number(lv);
+          if (val < pMin) pMin = val;
+          if (val > pMax) pMax = val;
+        }
+      });
+      const pPad = Math.max((pMax - pMin) * 0.08, pMax * 0.002);
+      pMin -= pPad;
+      pMax += pPad;
+
+      const yOf = (price) => padT + ((pMax - price) / (pMax - pMin)) * priceH;
+      const priceOfY = (y) => pMax - ((y - padT) / priceH) * (pMax - pMin);
+
+      // Horizontal price grid + right-axis scale labels
+      const gridRows = 6;
+      ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      for (let g = 0; g <= gridRows; g++) {
+        const frac = g / gridRows;
+        const gy = padT + frac * priceH;
+        const gp = pMax - frac * (pMax - pMin);
+        ctx.strokeStyle = "rgba(38, 48, 66, 0.42)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, Math.round(gy) + 0.5);
+        ctx.lineTo(padL + plotW, Math.round(gy) + 0.5);
+        ctx.stroke();
+
+        ctx.fillStyle = "#8b98b0";
+        ctx.fillText(gp.toFixed(gp >= 1000 ? 1 : 2), padL + plotW + 8, gy);
+      }
+
+      // Vertical time grid + X-axis IST labels
+      const approxTicks = Math.max(3, Math.min(7, Math.floor(plotW / 140)));
+      const tickStep = Math.max(1, Math.round((i1 - i0 + 1) / approxTicks));
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      let lastLblX = -999;
+      for (let i = i0; i <= i1; i += tickStep) {
+        const gx = xOf(i);
+        if (gx < padL + 35 || gx > padL + plotW - 35 || gx - lastLblX < 95) continue;
+        lastLblX = gx;
+        ctx.strokeStyle = "rgba(38, 48, 66, 0.32)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(gx) + 0.5, padT);
+        ctx.lineTo(Math.round(gx) + 0.5, volBottom);
+        ctx.stroke();
+
+        ctx.fillStyle = "#8b98b0";
+        ctx.fillText(fmtUnixIST(candles[i][0]), gx, volBottom + 7);
+      }
+
+      // Volume divider line
+      ctx.strokeStyle = "rgba(38, 48, 66, 0.65)";
+      ctx.beginPath();
+      ctx.moveTo(padL, Math.round(volTop) - 4.5);
+      ctx.lineTo(padL + plotW, Math.round(volTop) - 4.5);
+      ctx.stroke();
+
+      // Clip to main price area for channel box, R:R zones, and candles
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, priceH);
+      ctx.clip();
+
+      // 1. Anchored Consolidation Channel Box (boxStartIdx -> entryIdx)
+      const bx0 = xOf(boxStartIdx);
+      const bx1 = xOf(entryIdx);
+      const yRes = yOf(ch.resistance);
+      const ySup = yOf(ch.support);
+      if (bx1 >= padL && bx0 <= padL + plotW) {
+        ctx.fillStyle = "rgba(148, 163, 184, 0.11)";
+        ctx.fillRect(bx0, Math.min(yRes, ySup), Math.max(4, bx1 - bx0), Math.abs(ySup - yRes));
+
+        // Dashed left/right vertical channel edges
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(bx0, yRes);
+        ctx.lineTo(bx0, ySup);
+        ctx.moveTo(bx1, yRes);
+        ctx.lineTo(bx1, ySup);
+        ctx.stroke();
+        ctx.restore();
+
+        // Resistance (red) & Support (green) lines
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ef5350";
+        ctx.beginPath();
+        ctx.moveTo(bx0, yRes);
+        ctx.lineTo(bx1, yRes);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#26a69a";
+        ctx.beginPath();
+        ctx.moveTo(bx0, ySup);
+        ctx.lineTo(bx1, ySup);
+        ctx.stroke();
+
+        // Channel R / S labels
+        ctx.font = "bold 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        const lblX = Math.max(padL + 6, bx0 + 4);
+        ctx.fillStyle = "#ef5350";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(`R ${inr(ch.resistance)}`, lblX, yRes - 5);
+        ctx.fillStyle = "#26a69a";
+        ctx.textBaseline = "top";
+        ctx.fillText(`S ${inr(ch.support)}`, lblX, ySup + 5);
+      }
+
+      // 2. Dynamic Long / Short Position Tool (entryIdx -> live right edge)
+      const rx0 = xOf(entryIdx);
+      const rx1 = Math.min(padL + plotW, xOf(n - 1 + Math.min(5, LC.rightPad - 1)));
+      const rw = Math.max(24, rx1 - rx0);
+      const yEnt = yOf(ch.entry_price);
+      const ySl = yOf(ch.sl_price);
+      const yT1 = yOf(ch.target1_price);
+      const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
+
+      if (rx1 >= padL && rx0 <= padL + plotW) {
+        // Red SL zone
+        const slTop = Math.min(yEnt, ySl);
+        const slH = Math.abs(ySl - yEnt);
+        ctx.fillStyle = "rgba(239, 83, 80, 0.16)";
+        ctx.fillRect(rx0, slTop, rw, slH);
+
+        // Green Target 1 zone
+        const t1Top = Math.min(yEnt, yT1);
+        const t1H = Math.abs(yT1 - yEnt);
+        ctx.fillStyle = "rgba(38, 166, 154, 0.16)";
+        ctx.fillRect(rx0, t1Top, rw, t1H);
+
+        // SL line
+        ctx.strokeStyle = "#ef5350";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rx0, ySl);
+        ctx.lineTo(rx1, ySl);
+        ctx.stroke();
+
+        // Target 1 line
+        ctx.strokeStyle = "#26a69a";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rx0, yT1);
+        ctx.lineTo(rx1, yT1);
+        ctx.stroke();
+
+        // Dashed blue Entry line
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#3b82f6";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(rx0, yEnt);
+        ctx.lineTo(rx1, yEnt);
+        ctx.stroke();
+        ctx.restore();
+
+        // Inside-zone percentage labels
+        const slPctNum = ch.entry_price > 0 ? Math.abs(((ch.sl_price - ch.entry_price) / ch.entry_price) * 100) : 0;
+        const t1PctNum = ch.entry_price > 0 ? Math.abs(((ch.target1_price - ch.entry_price) / ch.entry_price) * 100) : 0;
+        const midX = Math.max(padL + 60, Math.min(padL + plotW - 60, rx0 + rw * 0.5));
+        ctx.font = "bold 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (slH > 18 && rw > 65) {
+          ctx.fillStyle = "rgba(252, 165, 165, 0.92)";
+          ctx.fillText(`SL -${slPctNum.toFixed(2)}%`, midX, slTop + slH / 2);
+        }
+        if (t1H > 22 && rw > 85) {
+          ctx.fillStyle = "rgba(153, 246, 228, 0.92)";
+          ctx.fillText(`Target 1 +${t1PctNum.toFixed(2)}% (1:2)`, midX, t1Top + t1H / 2);
+        }
+
+        // Active Trail SL line (amber dashed when T1 hit or SL trailed)
+        if (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01) {
+          const yTrail = yOf(ch.active_sl);
+          ctx.save();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(rx0, yTrail);
+          ctx.lineTo(padL + plotW, yTrail);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Live CMP dotted line across full chart
+      const yCmp = yOf(ch.cmp);
+      ctx.save();
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = Number(ch.return_pct) >= 0 ? "rgba(38, 166, 154, 0.75)" : "rgba(239, 83, 80, 0.75)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(padL, yCmp);
+      ctx.lineTo(padL + plotW, yCmp);
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Candlesticks
+      const bodyW = Math.max(2, Math.min(13, stepX * 0.68));
+      for (let i = i0; i <= i1; i++) {
+        const [, o, h, l, c] = candles[i];
+        const cx = xOf(i);
+        const up = c >= o;
+        const col = up ? "#26a69a" : "#ef5350";
+        const yO = yOf(o);
+        const yC = yOf(c);
+        const yH = yOf(h);
+        const yL = yOf(l);
+
+        // Wick
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx, yH);
+        ctx.lineTo(cx, yL);
+        ctx.stroke();
+
+        // Body
+        const top = Math.min(yO, yC);
+        const bh = Math.max(1.5, Math.abs(yC - yO));
+        ctx.fillStyle = col;
+        ctx.fillRect(cx - bodyW / 2, top, bodyW, bh);
+      }
+
+      // 4. Entry Breakout Triangle Marker
+      if (entryIdx >= i0 && entryIdx <= i1) {
+        const ex = xOf(entryIdx);
+        ctx.beginPath();
+        if (isLong) {
+          const tipY = yOf(candles[entryIdx][3]) + 6;
+          ctx.moveTo(ex, tipY);
+          ctx.lineTo(ex - 6, tipY + 11);
+          ctx.lineTo(ex + 6, tipY + 11);
+          ctx.fillStyle = "#26a69a";
+        } else {
+          const tipY = yOf(candles[entryIdx][2]) - 6;
+          ctx.moveTo(ex, tipY);
+          ctx.lineTo(ex - 6, tipY - 11);
+          ctx.lineTo(ex + 6, tipY - 11);
+          ctx.fillStyle = "#ef5350";
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#0d1118";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      ctx.restore(); // end price clip
+
+      // 5. Volume Bars (bottom pane)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, volTop, plotW, volH);
+      ctx.clip();
+      for (let i = i0; i <= i1; i++) {
+        const [, o, , , c, v] = candles[i];
+        const cx = xOf(i);
+        const vh = Math.max(1, (v / vMax) * (volH - 4));
+        ctx.fillStyle = c >= o ? "rgba(38, 166, 154, 0.38)" : "rgba(239, 83, 80, 0.38)";
+        ctx.fillRect(cx - bodyW / 2, volBottom - vh, bodyW, vh);
+      }
+      ctx.restore();
+
+      // Volume right-axis max label
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(fmtVol(vMax), padL + plotW + 8, volTop);
+
+      // 6. Right-Axis Price Tags (collision-adjusted so labels never overlap)
+      const tags = [
+        { y: yOf(ch.sl_price), text: `SL ${Number(ch.sl_price).toFixed(2)}`, bg: "#dc2626", fg: "#fff", prio: 2 },
+        { y: yOf(ch.entry_price), text: `E ${Number(ch.entry_price).toFixed(2)}`, bg: "#2563eb", fg: "#fff", prio: 3 },
+        { y: yOf(ch.target1_price), text: `T1 ${Number(ch.target1_price).toFixed(2)}`, bg: "#0d9488", fg: "#fff", prio: 2 },
+        { y: yOf(ch.cmp), text: `CMP ${Number(ch.cmp).toFixed(2)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#e11d48", fg: "#fff", prio: 1 },
+      ];
+      if (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01) {
+        tags.push({ y: yOf(ch.active_sl), text: `TR ${Number(ch.active_sl).toFixed(2)}`, bg: "#d97706", fg: "#0b0f17", prio: 1 });
+      }
+      tags.forEach((t) => { t.dy = Math.max(padT + 9, Math.min(priceBottom - 9, t.y)); });
+      tags.sort((a, b) => a.dy - b.dy);
+      const minGap = 18;
+      for (let pass = 0; pass < 3; pass++) {
+        for (let k = 1; k < tags.length; k++) {
+          const diff = tags[k].dy - tags[k - 1].dy;
+          if (diff < minGap) {
+            const push = (minGap - diff) / 2;
+            tags[k - 1].dy = Math.max(padT + 9, tags[k - 1].dy - push);
+            tags[k].dy = Math.min(priceBottom - 9, tags[k].dy + push);
+          }
+        }
+      }
+
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      tags.forEach((t) => {
+        const px = padL + plotW + 3;
+        const pw = padR - 6;
+        const ph = 16;
+        ctx.fillStyle = t.bg;
+        drawRoundedRect(ctx, px, t.dy - ph / 2, pw, ph, 4);
+        ctx.fill();
+        ctx.fillStyle = t.fg;
+        ctx.fillText(t.text, px + 5, t.dy + 0.5);
+      });
+
+      // 7. Interactive Crosshair
+      if (LC.hoverIdx >= 0 && LC.hoverIdx < n && LC.hoverX >= padL && LC.hoverX <= padL + plotW) {
+        const hx = xOf(LC.hoverIdx);
+        const hy = Math.max(padT, Math.min(priceBottom, LC.hoverY));
+
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hx, padT);
+        ctx.lineTo(hx, volBottom);
+        if (LC.hoverY >= padT && LC.hoverY <= priceBottom) {
+          ctx.moveTo(padL, hy);
+          ctx.lineTo(padL + plotW, hy);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Crosshair Y price pill
+        if (LC.hoverY >= padT && LC.hoverY <= priceBottom) {
+          const hp = priceOfY(hy);
+          const px = padL + plotW + 3;
+          const pw = padR - 6;
+          ctx.fillStyle = "#334155";
+          drawRoundedRect(ctx, px, hy - 8, pw, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(hp.toFixed(2), px + 6, hy + 0.5);
+        }
+
+        // Crosshair X IST timestamp pill
+        const timeStr = fmtUnixIST(candles[LC.hoverIdx][0]);
+        const tw = 96;
+        const tx = Math.max(padL, Math.min(padL + plotW - tw, hx - tw / 2));
+        ctx.fillStyle = "#334155";
+        drawRoundedRect(ctx, tx, volBottom + 3, tw, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(timeStr, tx + tw / 2, volBottom + 12);
+
+        updateLcHud(candles[LC.hoverIdx]);
+      } else {
+        updateLcHud(candles[n - 1]);
+      }
+    }
+
+    function wireLiveChartInteractions() {
+      const canvas = document.getElementById("lcCanvas");
+      const getLocalPos = (e) => {
+        const r = canvas.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width };
+      };
+
+      canvas.addEventListener("pointerdown", (e) => {
+        if (!LC.open || !LC.chart) return;
+        LC.dragging = true;
+        LC.dragStartX = e.clientX;
+        LC.dragViewStart = LC.viewStart;
+        LC.dragViewEnd = LC.viewEnd;
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!LC.open || !LC.chart || !LC.chart.candles.length) return;
+        const pos = getLocalPos(e);
+        const padL = 14;
+        const padR = 84;
+        const plotW = Math.max(1, pos.w - padL - padR);
+        const n = LC.chart.candles.length;
+        const maxEnd = n + LC.rightPad;
+
+        if (LC.dragging) {
+          const dx = e.clientX - LC.dragStartX;
+          const span = LC.dragViewEnd - LC.dragViewStart;
+          const shift = -(dx / plotW) * span;
+          let s = LC.dragViewStart + shift;
+          let en = LC.dragViewEnd + shift;
+          if (s < 0) { en -= s; s = 0; }
+          if (en > maxEnd) { s = Math.max(0, s - (en - maxEnd)); en = maxEnd; }
+          LC.viewStart = s;
+          LC.viewEnd = en;
+          drawLiveChart();
+          return;
+        }
+
+        const span = Math.max(1, LC.viewEnd - LC.viewStart);
+        const rel = (pos.x - padL) / plotW;
+        const idx = Math.floor(LC.viewStart + rel * span);
+        LC.hoverX = pos.x;
+        LC.hoverY = pos.y;
+        LC.hoverIdx = (idx >= 0 && idx < n) ? idx : -1;
+        drawLiveChart();
+      });
+
+      canvas.addEventListener("pointerup", () => { LC.dragging = false; });
+      canvas.addEventListener("pointercancel", () => { LC.dragging = false; });
+      canvas.addEventListener("pointerleave", () => {
+        LC.dragging = false;
+        LC.hoverIdx = -1;
+        LC.hoverX = -1;
+        LC.hoverY = -1;
+        drawLiveChart();
+      });
+
+      canvas.addEventListener("wheel", (e) => {
+        if (!LC.open) return;
+        e.preventDefault();
+        const pos = getLocalPos(e);
+        const plotW = Math.max(1, pos.w - 14 - 84);
+        const ratio = Math.max(0.05, Math.min(0.95, (pos.x - 14) / plotW));
+        zoomLiveChart(e.deltaY > 0 ? 1.18 : 0.84, ratio);
+      }, { passive: false });
+
+      document.getElementById("lcZoomIn").addEventListener("click", () => zoomLiveChart(0.75, 0.5));
+      document.getElementById("lcZoomOut").addEventListener("click", () => zoomLiveChart(1.33, 0.5));
+      document.getElementById("lcReset").addEventListener("click", resetLiveChartView);
+      document.getElementById("lcClose").addEventListener("click", closeLiveChartModal);
+      document.getElementById("lcBackdrop").addEventListener("click", (e) => {
+        if (e.target.id === "lcBackdrop") closeLiveChartModal();
+      });
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && LC.open) closeLiveChartModal();
+      });
+      window.addEventListener("resize", () => {
+        if (LC.open) drawLiveChart();
+      });
     }
 
     // ---------------------------------------------------------
@@ -1054,6 +1934,10 @@
         const trailTick = t.t1_hit
           ? `<div class="prog-sl-tick" style="left:${slBarPct}%" title="Active Trail SL: ${inr(t.active_sl)}"></div>`
           : "";
+        const chartKey = findLiveChartKey(t);
+        const liveChartBtn = chartKey
+          ? `<button class="live-chart-btn" type="button" data-chart-key="${esc(chartKey)}" data-tv-url="${esc(t.tv_url || "")}">📊 Live Chart</button>`
+          : "";
 
         return `
           <article class="trade-card ${t.t1_hit ? "t1-active" : ""}">
@@ -1114,7 +1998,10 @@
 
             <div class="tc-foot">
               <span>SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct || 0).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct || 0).toFixed(2)}%</strong></span>
-              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">Open in TradingView ↗</a>
+              <div class="tc-actions">
+                ${liveChartBtn}
+                <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">Open in TradingView ↗</a>
+              </div>
             </div>
           </article>
         `;
@@ -1328,9 +2215,16 @@
     async function loadChannelDashboard() {
       const errEl = document.getElementById("bannerError");
       try {
-        const res = await fetch(`./dashboard_data.json?t=${Date.now()}`, { cache: "no-store" });
+        const ts = Date.now();
+        const [res, lcRes] = await Promise.all([
+          fetch(`./dashboard_data.json?t=${ts}`, { cache: "no-store" }),
+          fetch(`./live_charts.json?t=${ts}`, { cache: "no-store" }).catch(() => null),
+        ]);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         STATE = await res.json();
+        if (lcRes && lcRes.ok) {
+          try { LIVE_CHARTS = await lcRes.json(); } catch (_) { LIVE_CHARTS = null; }
+        }
         errEl.classList.add("hidden");
 
         document.getElementById("syncWatchdog").textContent = STATE.meta?.last_watchdog_sync_ist || "Pending";
@@ -1346,6 +2240,12 @@
         renderAnalytics(STATE);
         renderClosedTrades();
         applyTabVisibility();
+
+        // Keep an open Live Chart modal synced in-place on 5-minute refresh
+        if (LC.open && LC.key && LIVE_CHARTS && LIVE_CHARTS.charts && LIVE_CHARTS.charts[LC.key]) {
+          LC.chart = LIVE_CHARTS.charts[LC.key];
+          drawLiveChart();
+        }
       } catch (e) {
         errEl.classList.remove("hidden");
         errEl.innerHTML = `<strong>Waiting for first data sync:</strong> <code>docs/dashboard_data.json</code> has not been generated yet. Run the Scanner or Watchdog GitHub Action once, then click <strong>Refresh</strong>.`;
@@ -1744,6 +2644,14 @@
     });
 
     document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+
+    // Event delegation for Live Chart buttons inside Open Position cards
+    document.getElementById("openGrid").addEventListener("click", (e) => {
+      const btn = e.target.closest(".live-chart-btn");
+      if (!btn) return;
+      openLiveChartModal(btn.dataset.chartKey, btn.dataset.tvUrl);
+    });
+    wireLiveChartInteractions();
 
     document.querySelectorAll("#tabBar .tab-btn").forEach((b) => {
       b.addEventListener("click", () => {
