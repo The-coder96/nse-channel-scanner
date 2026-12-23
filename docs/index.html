@@ -428,35 +428,42 @@
     }
 
     .tc-foot {
-      display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 10px;
-      font-size: 0.82rem; color: var(--muted);
+      display: flex; flex-wrap: nowrap; align-items: center;
+      justify-content: space-between; gap: 8px;
+      font-size: 0.75rem; color: var(--muted);
       border-top: 1px solid var(--border); padding-top: 11px;
+      white-space: nowrap;
     }
-    .tc-actions {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
+    .tc-stats {
+      min-width: 0;
+      white-space: nowrap;
     }
     .live-chart-btn {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      background: var(--blue-bg);
-      border: 1px solid rgba(59, 130, 246, 0.45);
-      color: #93c5fd;
-      border-radius: 7px;
-      padding: 4px 10px;
-      font-size: 0.8rem;
-      font-weight: 700;
+      gap: 3px;
+      background: transparent;
+      border: none;
+      color: #60a5fa;
+      padding: 0;
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 600;
+      line-height: inherit;
       cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
       transition: 0.15s;
     }
     .live-chart-btn:hover {
-      background: var(--blue);
-      border-color: var(--blue);
-      color: #fff;
+      text-decoration: underline;
+      color: #93c5fd;
+    }
+    .tc-foot .tv-link {
+      font-size: 0.76rem;
+      gap: 3px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .tv-link {
       color: #60a5fa; font-weight: 600; font-size: 0.84rem;
@@ -685,6 +692,7 @@
       .breakdown-grid { grid-template-columns: 1fr; }
       .lc-backdrop { padding: 8px; }
       .lc-canvas-wrap { height: 55vh; min-height: 300px; }
+      .tc-foot { flex-wrap: wrap; white-space: normal; }
     }
   </style>
 </head>
@@ -1936,7 +1944,7 @@
           : "";
         const chartKey = findLiveChartKey(t);
         const liveChartBtn = chartKey
-          ? `<button class="live-chart-btn" type="button" data-chart-key="${esc(chartKey)}" data-tv-url="${esc(t.tv_url || "")}">📊 Live Chart</button>`
+          ? `<button class="live-chart-btn" type="button" data-chart-key="${esc(chartKey)}" data-tv-url="${esc(t.tv_url || "")}">Live Chart ↗</button>`
           : "";
 
         return `
@@ -1997,11 +2005,9 @@
             </div>
 
             <div class="tc-foot">
-              <span>SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct || 0).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct || 0).toFixed(2)}%</strong></span>
-              <div class="tc-actions">
-                ${liveChartBtn}
-                <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">Open in TradingView ↗</a>
-              </div>
+              <span class="tc-stats">SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct || 0).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct || 0).toFixed(2)}%</strong></span>
+              ${liveChartBtn}
+              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">TradingView ↗</a>
             </div>
           </article>
         `;
