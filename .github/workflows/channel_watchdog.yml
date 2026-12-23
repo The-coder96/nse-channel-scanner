@@ -54,10 +54,11 @@ jobs:
           if [ -f alert_history.json ]; then git add alert_history.json; fi
           if [ -f trade_journal.csv ]; then git add trade_journal.csv; fi
           if [ -f docs/dashboard_data.json ]; then git add docs/dashboard_data.json; fi
+          if [ -f docs/live_charts.json ]; then git add docs/live_charts.json; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist, alert history, trade journal, or dashboard data. Skipping commit and push."
+            echo "No changes to watchlist, alert history, trade journal, dashboard data, or live charts. Skipping commit and push."
           else
-            git commit -m "Watchdog: Update watchlist, trade journal, and dashboard data"
+            git commit -m "Watchdog: Update watchlist, trade journal, dashboard data, and live charts"
             git pull --rebase origin main
             git push
           fi
