@@ -827,7 +827,8 @@
           <!-- OPEN POSITIONS -->
           <section class="section" id="secOpen">
             <div class="section-head">
-              <div class="section-title">📌 Open F&O Positions (Live SL & Target Tracker)</div>
+              <div class="section-title" id="openSecTitle">📌 Open F&O Positions (Live SL & Target Tracker)</div>
+              <button class="btn hidden" id="openViewAllBtn" type="button">View All Open →</button>
             </div>
             <div class="open-grid" id="openGrid"></div>
           </section>
@@ -1975,6 +1976,7 @@
       document.getElementById("secOpen").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "open");
       document.getElementById("secRadar").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "radar");
       document.getElementById("secClosed").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "closed");
+      if (STATE) renderOpenTrades(STATE.open_trades || []);
     }
 
     function renderKPIs(s) {
@@ -2038,12 +2040,39 @@
 
     function renderOpenTrades(trades) {
       const el = document.getElementById("openGrid");
+      const titleEl = document.getElementById("openSecTitle");
+      const viewAllBtn = document.getElementById("openViewAllBtn");
+
       if (!trades || !trades.length) {
+        if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
+        if (viewAllBtn) viewAllBtn.classList.add("hidden");
         el.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">No open F&O positions right now. Confirmed breakouts will appear here automatically on the next 15-minute Watchdog sync.</div>`;
         return;
       }
 
-      el.innerHTML = trades.map((t) => {
+      let displayList = trades.map((t) => ({ trade: t, spotBadge: "" }));
+
+      if (ACTIVE_TAB === "overview" && trades.length > 2) {
+        const ranked = [...trades].sort((a, b) => Number(b.return_pct || 0) - Number(a.return_pct || 0));
+        const topWinner = ranked[0];
+        const topLoser = ranked[ranked.length - 1];
+        const loserLabel = Number(topLoser.return_pct || 0) < 0 ? "📉 TOP LOSER" : "📉 LOWEST P&L";
+
+        displayList = [
+          { trade: topWinner, spotBadge: `<span class="badge b-long">🏆 TOP WINNER</span>` },
+          { trade: topLoser, spotBadge: `<span class="badge b-short">${loserLabel}</span>` },
+        ];
+        if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Top Winner & Bottom Mover)";
+        if (viewAllBtn) {
+          viewAllBtn.textContent = `View All ${trades.length} Open →`;
+          viewAllBtn.classList.remove("hidden");
+        }
+      } else {
+        if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
+        if (viewAllBtn) viewAllBtn.classList.add("hidden");
+      }
+
+      el.innerHTML = displayList.map(({ trade: t, spotBadge }) => {
         const isLong = t.side_label === "LONG";
         const sideCls = isLong ? "b-long" : "b-short";
         const pnlCls = clsSign(t.return_pct);
@@ -2074,6 +2103,7 @@
                   <span class="tc-sym">${esc(t.symbol)}</span>
                   <span class="badge b-tf">${esc((t.timeframe || "").toUpperCase())}</span>
                   <span class="badge ${sideCls}">${esc(t.side_label)}</span>
+                  ${spotBadge}
                   ${t1Badge}
                 </div>
                 <div style="font-size:0.8rem;color:var(--muted);margin-top:5px;">
@@ -2361,7 +2391,6 @@
         document.getElementById("sbCntChannel").textContent = STATE.summary?.open_count ?? 0;
 
         renderKPIs(STATE.summary || {});
-        renderOpenTrades(STATE.open_trades || []);
         renderRadar();
         renderAnalytics(STATE);
         renderClosedTrades();
@@ -2774,6 +2803,11 @@
     });
 
     document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+
+    document.getElementById("openViewAllBtn").addEventListener("click", () => {
+      ACTIVE_TAB = "open";
+      applyTabVisibility();
+    });
 
     // Event delegation for Live Chart buttons (Open Positions + Active Radar)
     document.getElementById("openGrid").addEventListener("click", (e) => {
