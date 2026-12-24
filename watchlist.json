@@ -31,16 +31,16 @@
         "tv_interval": "15",
         "resistance": 427.2,
         "support": 418.81,
-        "current_price": 424.35,
+        "current_price": 422.4,
         "height_pct": 2.0,
         "bars": 224,
         "touches": 9,
         "score": 79.0,
         "avg_vol": 324391.73,
-        "dist_res_pct": 0.67,
-        "dist_sup_pct": 1.31,
-        "nearest_edge_pct": 0.67,
-        "nearest_edge": "Resistance",
+        "dist_res_pct": 1.14,
+        "dist_sup_pct": 0.85,
+        "nearest_edge_pct": 0.85,
+        "nearest_edge": "Support",
         "box_start_ts": "2026-12-11T09:30:00+05:30"
     }
 ]
