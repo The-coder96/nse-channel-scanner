@@ -2,19 +2,22 @@
 NSE F&O HORIZONTAL CONSOLIDATION CHANNEL SCANNER — V3 STRICT TEXTBOOK EDITION (1H & 15M)
 ========================================================================================
 1. Dynamically pulls the live NSE F&O equity list from NSE archives (F&O-only universe).
-2. Scans all F&O equities on 1H (swing) and 15m (intraday) timeframes using chunked yfinance batching.
-3. Enforces strict textbook horizontal rectangle geometry (unchanged V3 engine):
-   - Adaptive window sweep with smart entry-ramp trimming (45-150 bars on 1H, 80-225 on 15m)
-   - Body-anchored boundary refinement + zero-range stub filtering + anti-knife entry guard
-   - Strict candle body containment (>=96%) + controlled wicks + smooth candle-to-box ratio
-   - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
-   - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
-4. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
-   - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
-   - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
-   - Breakouts (called by watchdog.py): Adds TradingView-style Long/Short 1:2 R:R position overlay.
-5. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
-6. Exports docs/dashboard_data.json for the Cloudflare Workers web dashboard.
+2. Automatically skips symbols that already have an OPEN position in trade_journal.csv
+   so open trades never duplicate into Active Radar.
+3. Scans all eligible F&O equities on 1H (swing) and 15m (intraday) timeframes using
+   chunked yfinance batching and stores avg_vol_15m for 15m breakout execution on 1H setups.
+4. Enforces strict textbook horizontal rectangle geometry (unchanged V3 engine):
+  - Adaptive window sweep with smart entry-ramp trimming (45-150 bars on 1H, 80-225 on 15m)
+  - Body-anchored boundary refinement + zero-range stub filtering + anti-knife entry guard
+  - Strict candle body containment (>=96%) + controlled wicks + smooth candle-to-box ratio
+  - Symmetric floor-to-ceiling oscillation (midline crossings, range utilization, both halves active)
+  - Non-extrapolated horizontal edge stability + half-shift bounds (kills trends, wedges, L-shapes)
+5. Hybrid Discord Alerting (auto-creates watchlist.json & alert_history.json):
+  - Day 1: Generates a dark-theme pure Python PNG chart (with R/S lines) and posts to Discord.
+  - Day 2+: Compact text-only Channel Radar sorted by closest edge proximity.
+  - Breakouts (called by watchdog.py): Adds TradingView-style Long/Short 1:2 R:R position overlay.
+6. Holiday Shield (XBOM calendar) + Universal Discord Error Reporter + Silent 0-candidate exit.
+7. Exports docs/dashboard_data.json for the Cloudflare Workers web dashboard.
 """
 
 import csv
@@ -61,6 +64,7 @@ PROJECT_NAME = "NSE Channel Scanner"
 # ==============================================================================
 WATCHLIST_FILE = "watchlist.json"
 ALERT_HISTORY_FILE = "alert_history.json"
+JOURNAL_FILE = "trade_journal.csv"
 
 ENABLE_HOLIDAY_INTERCEPTOR = True  # True: silent exit on weekends & NSE holidays | False: bypass for manual testing
 EXTRA_NSE_HOLIDAYS = set()         # Optional ad-hoc closures in "YYYY-MM-DD" format
@@ -310,6 +314,60 @@ def to_yf_symbol(nse_symbol):
 
 
 # ==============================================================================
+# OPEN-TRADE GUARD (PREVENT DUPLICATING OPEN POSITIONS INTO ACTIVE RADAR)
+# ==============================================================================
+def load_open_journal_symbols():
+    """Return uppercase set of symbols currently OPEN in trade_journal.csv."""
+    if not os.path.exists(JOURNAL_FILE):
+        return set()
+    open_syms = set()
+    try:
+        with open(JOURNAL_FILE, "r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                if (row.get("status") or "").strip().upper() == "OPEN":
+                    sym = (row.get("symbol") or "").strip().upper()
+                    if sym:
+                        open_syms.add(sym)
+    except Exception:
+        send_error_to_discord(traceback.format_exc(), context="Reading Open Trades (Scanner Guard)")
+    return open_syms
+
+
+def compute_15m_avg_vol(df_15m, box_start_ts, fallback_1h_avg):
+    """
+    Compute the 15-minute average channel volume for apples-to-apples 15m breakout
+    volume confirmation on 1H setups. Falls back cleanly to avg_vol_1h / 4 if needed.
+    """
+    fallback = round(max(1.0, float(fallback_1h_avg or 1.0) / 4.0), 2)
+    if df_15m is None or df_15m.empty:
+        return fallback
+
+    sub = df_15m
+    if box_start_ts:
+        try:
+            ts = pd.Timestamp(box_start_ts)
+            if df_15m.index.tz is not None and ts.tzinfo is None:
+                ts = ts.tz_localize(df_15m.index.tz)
+            elif df_15m.index.tz is None and ts.tzinfo is not None:
+                ts = ts.tz_localize(None)
+            win_15 = df_15m[df_15m.index >= ts]
+            if len(win_15) >= 10:
+                sub = win_15
+            else:
+                sub = df_15m.iloc[-100:]
+        except Exception:
+            sub = df_15m.iloc[-100:]
+    else:
+        sub = df_15m.iloc[-100:]
+
+    vols = sub["Volume"]
+    vols = vols[vols > 0]
+    if len(vols) == 0:
+        return fallback
+    return round(float(vols.mean()), 2)
+
+
+# ==============================================================================
 # AUTO-CREATED STATE FILES (watchlist.json & alert_history.json)
 # ==============================================================================
 def load_alert_history():
@@ -355,6 +413,7 @@ def save_watchlist(qualified_items):
             "touches": q["touches"],
             "score": q["score"],
             "avg_vol": q["avg_vol"],
+            "avg_vol_15m": q.get("avg_vol_15m", q["avg_vol"]),
             "dist_res_pct": q["dist_res_pct"],
             "dist_sup_pct": q["dist_sup_pct"],
             "nearest_edge_pct": q["nearest_edge_pct"],
@@ -1191,14 +1250,22 @@ def run_scan():
     today_str = today_date.strftime("%Y-%m-%d")
 
     symbols, fno_set = fetch_live_universe()
+    open_symbols = load_open_journal_symbols()
+    if open_symbols:
+        print(
+            f"[*] Open-trade guard active: excluding {len(open_symbols)} symbol(s) currently OPEN "
+            f"in {JOURNAL_FILE}: {', '.join(sorted(open_symbols))}"
+        )
+    scan_symbols = [s for s in symbols if s.upper() not in open_symbols]
+
     history = load_alert_history()
     all_qualified = []
     ohlcv_by_tf = {}
 
     for tf in ["1h", "15m"]:
         cfg = TF_CONFIG[tf]
-        print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(symbols)} NSE F&O stocks...")
-        ohlcv_map = download_batch_ohlcv(symbols, tf, ist_now)
+        print(f"\n[Pass {tf.upper()}] Downloading {tf.upper()} candles for {len(scan_symbols)} eligible NSE F&O stocks...")
+        ohlcv_map = download_batch_ohlcv(scan_symbols, tf, ist_now)
         ohlcv_by_tf[tf] = ohlcv_map
         print(f"[Pass {tf.upper()}] Scoring {len(ohlcv_map)} valid F&O datasets...")
 
@@ -1223,6 +1290,18 @@ def run_scan():
         top_list = candidates[: cfg["max_results"]]
         print(f"[Pass {tf.upper()}] Shortlisted {len(top_list)} textbook F&O channel(s) (Score >= {cfg['min_score']}).")
         all_qualified.extend(top_list)
+
+    # Attach 15m average channel volume to every setup (enables accurate 15m breakout confirmation on 1H channels)
+    ohlcv_15m = ohlcv_by_tf.get("15m", {})
+    for q in all_qualified:
+        if q["timeframe"] == "15m":
+            q["avg_vol_15m"] = q["avg_vol"]
+        else:
+            q["avg_vol_15m"] = compute_15m_avg_vol(
+                ohlcv_15m.get(q["symbol"]),
+                q.get("box_start_ts"),
+                q["avg_vol"],
+            )
 
     qualified_keys = set()
     new_full_alerts = []
