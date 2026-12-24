@@ -1089,8 +1089,8 @@
       const div = document.createElement("div");
       div.textContent = String(s ?? "");
       return div.innerHTML
-        .replace(/"/g, """)
-        .replace(/'/g, "'");
+        .replace(/"/g, "\x26quot;")
+        .replace(/'/g, "\x26#39;");
     };
 
     const inr = (v) => {
