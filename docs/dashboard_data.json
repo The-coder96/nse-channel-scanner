@@ -1,10 +1,10 @@
 {
   "meta": {
-    "generated_at_iso": "2026-12-24T15:31:39.975730+05:30",
-    "generated_at_ist": "24 Dec 2026, 03:31 PM IST",
-    "last_source": "watchdog",
+    "generated_at_iso": "2026-12-24T16:31:03.083874+05:30",
+    "generated_at_ist": "24 Dec 2026, 04:31 PM IST",
+    "last_source": "scanner",
     "last_watchdog_sync_ist": "24 Dec 2026, 03:31 PM IST",
-    "last_scanner_sync_ist": "23 Dec 2026, 04:31 PM IST",
+    "last_scanner_sync_ist": "24 Dec 2026, 04:31 PM IST",
     "universe": "NSE F&O Only"
   },
   "summary": {
@@ -499,26 +499,26 @@
   ],
   "radar": [
     {
-      "key": "NSE:DIXON|1h",
-      "symbol": "DIXON",
+      "key": "NSE:NESTLEIND|1h",
+      "symbol": "NESTLEIND",
       "segment": "F&O",
       "timeframe": "1h",
-      "current_price": 12351.0,
-      "resistance": 12827.5,
-      "support": 12328.0,
-      "height_pct": 4.05,
-      "bars": 71,
+      "current_price": 1287.3,
+      "resistance": 1332.73,
+      "support": 1277.4,
+      "height_pct": 4.33,
+      "bars": 126,
       "touches": 6,
-      "score": 78.0,
-      "dist_res_pct": 3.86,
-      "dist_sup_pct": 0.19,
+      "score": 79.2,
+      "dist_res_pct": 3.53,
+      "dist_sup_pct": 0.77,
       "nearest_edge": "Support",
-      "nearest_edge_pct": 0.19,
-      "box_position_pct": 4.6,
+      "nearest_edge_pct": 0.77,
+      "box_position_pct": 17.9,
       "days_in_zone": 1,
-      "first_alert_date": "2026-12-23",
+      "first_alert_date": "2026-12-24",
       "is_reentry": false,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ADIXON&interval=60"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ANESTLEIND&interval=60"
     }
   ],
   "closed_trades": [
