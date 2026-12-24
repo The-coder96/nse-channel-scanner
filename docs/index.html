@@ -460,6 +460,24 @@
       text-decoration: underline;
       color: #93c5fd;
     }
+    .radar-sym-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: transparent;
+      border: none;
+      padding: 0;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .radar-sym-btn:hover {
+      color: #fff;
+      text-decoration: underline;
+    }
     .tc-foot .tv-link {
       font-size: 0.76rem;
       gap: 3px;
@@ -1022,7 +1040,7 @@
     </div>
   </div>
 
-  <!-- LIVE TRADE CHART MODAL -->
+  <!-- LIVE TRADE & RADAR CHART MODAL -->
   <div class="lc-backdrop hidden" id="lcBackdrop" role="dialog" aria-modal="true" aria-labelledby="lcTitle">
     <div class="lc-modal">
       <div class="lc-head">
@@ -1145,10 +1163,11 @@
     }
 
     // ---------------------------------------------------------
-    // LIVE TRADE CHART MODAL ENGINE (ZERO-DEP HIGH-DPI CANVAS)
+    // LIVE TRADE & RADAR CHART MODAL ENGINE (HIGH-DPI CANVAS)
     // ---------------------------------------------------------
     const LC = {
       open: false,
+      mode: "trade",
       key: null,
       chart: null,
       tvUrl: "#",
@@ -1170,6 +1189,21 @@
       if (trade.trade_id && map[trade.trade_id]) return trade.trade_id;
       const sym = String(trade.symbol || "").toUpperCase();
       const tf = String(trade.timeframe || "").toLowerCase();
+      const match = Object.keys(map).find((k) => {
+        const c = map[k];
+        return c && String(c.symbol || "").toUpperCase() === sym && String(c.timeframe || "").toLowerCase() === tf;
+      });
+      return match || null;
+    }
+
+    function findRadarChartKey(radarItem) {
+      const map = LIVE_CHARTS && LIVE_CHARTS.radar_charts ? LIVE_CHARTS.radar_charts : null;
+      if (!map) return null;
+      if (radarItem.key && map[radarItem.key]) return radarItem.key;
+      const sym = String(radarItem.symbol || "").toUpperCase();
+      const tf = String(radarItem.timeframe || "").toLowerCase();
+      const tvKey = radarItem.tv_symbol ? `${radarItem.tv_symbol}|${tf}` : `NSE:${sym}|${tf}`;
+      if (map[tvKey]) return tvKey;
       const match = Object.keys(map).find((k) => {
         const c = map[k];
         return c && String(c.symbol || "").toUpperCase() === sym && String(c.timeframe || "").toLowerCase() === tf;
@@ -1201,44 +1235,72 @@
       drawLiveChart();
     }
 
-    function openLiveChartModal(key, tvUrl) {
-      const ch = LIVE_CHARTS && LIVE_CHARTS.charts ? LIVE_CHARTS.charts[key] : null;
+    function updateModalHeader(ch, mode) {
+      const isRadar = mode === "radar" || ch.mode === "radar";
+      document.getElementById("lcTitle").textContent = `NSE:${ch.symbol} · ${String(ch.timeframe || "").toUpperCase()}`;
+
+      if (isRadar) {
+        const edgeArrow = ch.nearest_edge === "Resistance" ? "▲ Res" : "▼ Sup";
+        const edgePct = Number(ch.nearest_edge_pct || 0).toFixed(2);
+        const trigBuf = Number(ch.breakout_buffer_pct || 0);
+        document.getElementById("lcBadges").innerHTML = `
+          <span class="badge b-t1">ARMED · RADAR</span>
+          <span class="badge b-neutral" style="font-family:var(--mono);color:var(--amber);">${edgePct}% to ${edgeArrow}</span>
+        `;
+        document.getElementById("lcMeta").textContent =
+          `Score ${Number(ch.score || 0).toFixed(1)}/100 · Box ${inr(ch.support)} – ${inr(ch.resistance)} (${Number(ch.height_pct || 0).toFixed(2)}%) · CMP ${inr(ch.cmp)} · ${ch.touches || 0}T · ${ch.bars || 0}b`;
+        document.getElementById("lcLegend").innerHTML = `
+          <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
+          <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
+          <span><i class="lc-dot" style="background:#3b82f6;"></i>CMP ${inr(ch.cmp)}</span>
+          ${trigBuf > 0 ? `<span><i class="lc-dot" style="background:#94a3b8;"></i>Trig ±${trigBuf.toFixed(2)}% (${inr(ch.dn_trigger)} / ${inr(ch.up_trigger)})</span>` : ""}
+        `;
+      } else {
+        const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
+        const dirTxt = isLong ? "LONG BREAKOUT" : "SHORT BREAKDOWN";
+        const pnlCls = clsSign(ch.return_pct);
+        document.getElementById("lcBadges").innerHTML = `
+          <span class="badge ${isLong ? "b-long" : "b-short"}">${dirTxt}</span>
+          ${ch.t1_hit ? `<span class="badge b-t1">🎯 T1 HIT · TRAIL ACTIVE</span>` : ""}
+          <span class="badge b-neutral ${pnlCls}" style="font-family:var(--mono);">${pct(ch.return_pct)}</span>
+        `;
+        document.getElementById("lcMeta").textContent =
+          `Score ${Number(ch.score || 0).toFixed(1)}/100 · Entry ${inr(ch.entry_price)} · CMP ${inr(ch.cmp)} · T1 ${inr(ch.target1_price)} · ${ch.t1_hit ? "Trail SL" : "SL"} ${inr(ch.active_sl)} · ${ch.bars_held} bars`;
+        document.getElementById("lcLegend").innerHTML = `
+          <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
+          <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
+          <span><i class="lc-dot" style="background:#3b82f6;"></i>Entry ${inr(ch.entry_price)}</span>
+          <span><i class="lc-dot" style="background:#26a69a;opacity:0.65;"></i>T1 ${inr(ch.target1_price)}</span>
+          <span><i class="lc-dot" style="background:#ef5350;opacity:0.65;"></i>SL ${inr(ch.sl_price)}</span>
+          ${ch.t1_hit ? `<span><i class="lc-dot" style="background:#f59e0b;"></i>Trail ${inr(ch.active_sl)}</span>` : ""}
+        `;
+      }
+
+      const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
+      document.getElementById("lcUpdated").textContent = upd
+        ? `${upd} · Scroll to zoom · Drag to pan`
+        : "Scroll to zoom · Drag to pan";
+    }
+
+    function openLiveChartModal(key, tvUrl, mode = "trade") {
+      const store = mode === "radar"
+        ? (LIVE_CHARTS && LIVE_CHARTS.radar_charts)
+        : (LIVE_CHARTS && LIVE_CHARTS.charts);
+      const ch = store ? store[key] : null;
       if (!ch) return;
 
       LC.open = true;
+      LC.mode = mode;
       LC.key = key;
       LC.chart = ch;
+      LC.rightPad = mode === "radar" ? 5 : 8;
       LC.tvUrl = tvUrl || `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(ch.symbol)}`;
       LC.hoverIdx = -1;
       LC.hoverX = -1;
       LC.hoverY = -1;
 
-      const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
-      const dirTxt = isLong ? "LONG BREAKOUT" : "SHORT BREAKDOWN";
-      const pnlCls = clsSign(ch.return_pct);
-
-      document.getElementById("lcTitle").textContent = `NSE:${ch.symbol} · ${String(ch.timeframe || "").toUpperCase()}`;
-      document.getElementById("lcBadges").innerHTML = `
-        <span class="badge ${isLong ? "b-long" : "b-short"}">${dirTxt}</span>
-        ${ch.t1_hit ? `<span class="badge b-t1">🎯 T1 HIT · TRAIL ACTIVE</span>` : ""}
-        <span class="badge b-neutral ${pnlCls}" style="font-family:var(--mono);">${pct(ch.return_pct)}</span>
-      `;
-      document.getElementById("lcMeta").textContent =
-        `Score ${Number(ch.score || 0).toFixed(1)}/100 · Entry ${inr(ch.entry_price)} · CMP ${inr(ch.cmp)} · T1 ${inr(ch.target1_price)} · ${ch.t1_hit ? "Trail SL" : "SL"} ${inr(ch.active_sl)} · ${ch.bars_held} bars`;
-
+      updateModalHeader(ch, mode);
       document.getElementById("lcTvLink").href = LC.tvUrl;
-      document.getElementById("lcLegend").innerHTML = `
-        <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
-        <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
-        <span><i class="lc-dot" style="background:#3b82f6;"></i>Entry ${inr(ch.entry_price)}</span>
-        <span><i class="lc-dot" style="background:#26a69a;opacity:0.65;"></i>T1 ${inr(ch.target1_price)}</span>
-        <span><i class="lc-dot" style="background:#ef5350;opacity:0.65;"></i>SL ${inr(ch.sl_price)}</span>
-        ${ch.t1_hit ? `<span><i class="lc-dot" style="background:#f59e0b;"></i>Trail ${inr(ch.active_sl)}</span>` : ""}
-      `;
-      const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
-      document.getElementById("lcUpdated").textContent = upd
-        ? `${upd} · Scroll to zoom · Drag to pan`
-        : "Scroll to zoom · Drag to pan";
 
       document.getElementById("lcBackdrop").classList.remove("hidden");
       document.body.style.overflow = "hidden";
@@ -1300,6 +1362,7 @@
       const W = rect.width;
       const H = rect.height;
       const ch = LC.chart;
+      const isRadar = LC.mode === "radar" || ch.mode === "radar";
       const candles = ch.candles || [];
       if (candles.length < 2) {
         ctx.fillStyle = "#0d1118";
@@ -1307,12 +1370,12 @@
         ctx.fillStyle = "#8b98b0";
         ctx.font = "14px ui-monospace, monospace";
         ctx.textAlign = "center";
-        ctx.fillText("Not enough candle data yet for this trade.", W / 2, H / 2);
+        ctx.fillText("Not enough candle data yet for this chart.", W / 2, H / 2);
         return;
       }
 
       const padL = 14;
-      const padR = 84;
+      const padR = 88;
       const padT = 18;
       const padB = 28;
       const plotW = W - padL - padR;
@@ -1339,17 +1402,25 @@
 
       // Locate box start & entry candle indices
       let boxStartIdx = 0;
-      for (let i = 0; i < n; i++) {
-        if (candles[i][0] >= ch.box_start_unix) { boxStartIdx = i; break; }
-      }
-      let entryIdx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < n; i++) {
-        const d = Math.abs(candles[i][0] - ch.entry_unix);
-        if (d < bestDist) { bestDist = d; entryIdx = i; }
+      if (ch.box_start_unix) {
+        for (let i = 0; i < n; i++) {
+          if (candles[i][0] >= ch.box_start_unix) { boxStartIdx = i; break; }
+        }
+      } else if (isRadar && ch.bars) {
+        boxStartIdx = Math.max(0, n - Number(ch.bars));
       }
 
-      // Compute Y range across visible candles + key trade levels
+      let entryIdx = n - 1;
+      if (!isRadar && ch.entry_unix) {
+        entryIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < n; i++) {
+          const d = Math.abs(candles[i][0] - ch.entry_unix);
+          if (d < bestDist) { bestDist = d; entryIdx = i; }
+        }
+      }
+
+      // Compute Y range across visible candles + key levels
       let pMin = Infinity;
       let pMax = -Infinity;
       let vMax = 1;
@@ -1359,9 +1430,11 @@
         if (b[2] > pMax) pMax = b[2];
         if (b[5] > vMax) vMax = b[5];
       }
-      const keyLevels = [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price, ch.active_sl, ch.cmp];
+      const keyLevels = isRadar
+        ? [ch.resistance, ch.support, ch.cmp, ch.up_trigger, ch.dn_trigger]
+        : [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price, ch.active_sl, ch.cmp];
       keyLevels.forEach((lv) => {
-        if (lv !== null && lv !== undefined && !Number.isNaN(Number(lv))) {
+        if (lv !== null && lv !== undefined && !Number.isNaN(Number(lv)) && Number(lv) > 0) {
           const val = Number(lv);
           if (val < pMin) pMin = val;
           if (val > pMax) pMax = val;
@@ -1428,16 +1501,16 @@
       ctx.rect(padL, padT, plotW, priceH);
       ctx.clip();
 
-      // 1. Anchored Consolidation Channel Box (boxStartIdx -> entryIdx)
+      // 1. Anchored Consolidation Channel Box (boxStartIdx -> live candle for Radar, or -> entryIdx for Open Trade)
       const bx0 = xOf(boxStartIdx);
-      const bx1 = xOf(entryIdx);
+      const bx1 = isRadar ? Math.min(padL + plotW, xOf(n - 1) + stepX * 0.5) : xOf(entryIdx);
       const yRes = yOf(ch.resistance);
       const ySup = yOf(ch.support);
       if (bx1 >= padL && bx0 <= padL + plotW) {
         ctx.fillStyle = "rgba(148, 163, 184, 0.11)";
         ctx.fillRect(bx0, Math.min(yRes, ySup), Math.max(4, bx1 - bx0), Math.abs(ySup - yRes));
 
-        // Dashed left/right vertical channel edges
+        // Dashed vertical channel edges
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
@@ -1445,24 +1518,44 @@
         ctx.beginPath();
         ctx.moveTo(bx0, yRes);
         ctx.lineTo(bx0, ySup);
-        ctx.moveTo(bx1, yRes);
-        ctx.lineTo(bx1, ySup);
+        if (!isRadar) {
+          ctx.moveTo(bx1, yRes);
+          ctx.lineTo(bx1, ySup);
+        }
         ctx.stroke();
         ctx.restore();
 
         // Resistance (red) & Support (green) lines
+        const lineEnd = isRadar ? (padL + plotW) : bx1;
         ctx.lineWidth = 2;
         ctx.strokeStyle = "#ef5350";
         ctx.beginPath();
         ctx.moveTo(bx0, yRes);
-        ctx.lineTo(bx1, yRes);
+        ctx.lineTo(lineEnd, yRes);
         ctx.stroke();
 
         ctx.strokeStyle = "#26a69a";
         ctx.beginPath();
         ctx.moveTo(bx0, ySup);
-        ctx.lineTo(bx1, ySup);
+        ctx.lineTo(lineEnd, ySup);
         ctx.stroke();
+
+        // Subtle dashed breakout trigger lines in Radar mode (when provided)
+        if (isRadar && ch.up_trigger > 0 && ch.dn_trigger > 0) {
+          const yUpTrig = yOf(ch.up_trigger);
+          const yDnTrig = yOf(ch.dn_trigger);
+          ctx.save();
+          ctx.setLineDash([3, 5]);
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.42)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(bx0, yUpTrig);
+          ctx.lineTo(padL + plotW, yUpTrig);
+          ctx.moveTo(bx0, yDnTrig);
+          ctx.lineTo(padL + plotW, yDnTrig);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Channel R / S labels
         ctx.font = "bold 11px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -1476,83 +1569,86 @@
         ctx.fillText(`S ${inr(ch.support)}`, lblX, ySup + 5);
       }
 
-      // 2. Dynamic Long / Short Position Tool (entryIdx -> live right edge)
-      const rx0 = xOf(entryIdx);
-      const rx1 = Math.min(padL + plotW, xOf(n - 1 + Math.min(5, LC.rightPad - 1)));
-      const rw = Math.max(24, rx1 - rx0);
-      const yEnt = yOf(ch.entry_price);
-      const ySl = yOf(ch.sl_price);
-      const yT1 = yOf(ch.target1_price);
       const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
 
-      if (rx1 >= padL && rx0 <= padL + plotW) {
-        // Red SL zone
-        const slTop = Math.min(yEnt, ySl);
-        const slH = Math.abs(ySl - yEnt);
-        ctx.fillStyle = "rgba(239, 83, 80, 0.16)";
-        ctx.fillRect(rx0, slTop, rw, slH);
+      // 2. Dynamic Long / Short Position Tool (Open Trades Only)
+      if (!isRadar) {
+        const rx0 = xOf(entryIdx);
+        const rx1 = Math.min(padL + plotW, xOf(n - 1 + Math.min(5, LC.rightPad - 1)));
+        const rw = Math.max(24, rx1 - rx0);
+        const yEnt = yOf(ch.entry_price);
+        const ySl = yOf(ch.sl_price);
+        const yT1 = yOf(ch.target1_price);
 
-        // Green Target 1 zone
-        const t1Top = Math.min(yEnt, yT1);
-        const t1H = Math.abs(yT1 - yEnt);
-        ctx.fillStyle = "rgba(38, 166, 154, 0.16)";
-        ctx.fillRect(rx0, t1Top, rw, t1H);
+        if (rx1 >= padL && rx0 <= padL + plotW) {
+          // Red SL zone
+          const slTop = Math.min(yEnt, ySl);
+          const slH = Math.abs(ySl - yEnt);
+          ctx.fillStyle = "rgba(239, 83, 80, 0.16)";
+          ctx.fillRect(rx0, slTop, rw, slH);
 
-        // SL line
-        ctx.strokeStyle = "#ef5350";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(rx0, ySl);
-        ctx.lineTo(rx1, ySl);
-        ctx.stroke();
+          // Green Target 1 zone
+          const t1Top = Math.min(yEnt, yT1);
+          const t1H = Math.abs(yT1 - yEnt);
+          ctx.fillStyle = "rgba(38, 166, 154, 0.16)";
+          ctx.fillRect(rx0, t1Top, rw, t1H);
 
-        // Target 1 line
-        ctx.strokeStyle = "#26a69a";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(rx0, yT1);
-        ctx.lineTo(rx1, yT1);
-        ctx.stroke();
-
-        // Dashed blue Entry line
-        ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = "#3b82f6";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(rx0, yEnt);
-        ctx.lineTo(rx1, yEnt);
-        ctx.stroke();
-        ctx.restore();
-
-        // Inside-zone percentage labels
-        const slPctNum = ch.entry_price > 0 ? Math.abs(((ch.sl_price - ch.entry_price) / ch.entry_price) * 100) : 0;
-        const t1PctNum = ch.entry_price > 0 ? Math.abs(((ch.target1_price - ch.entry_price) / ch.entry_price) * 100) : 0;
-        const midX = Math.max(padL + 60, Math.min(padL + plotW - 60, rx0 + rw * 0.5));
-        ctx.font = "bold 11px ui-monospace, SFMono-Regular, Menlo, monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        if (slH > 18 && rw > 65) {
-          ctx.fillStyle = "rgba(252, 165, 165, 0.92)";
-          ctx.fillText(`SL -${slPctNum.toFixed(2)}%`, midX, slTop + slH / 2);
-        }
-        if (t1H > 22 && rw > 85) {
-          ctx.fillStyle = "rgba(153, 246, 228, 0.92)";
-          ctx.fillText(`Target 1 +${t1PctNum.toFixed(2)}% (1:2)`, midX, t1Top + t1H / 2);
-        }
-
-        // Active Trail SL line (amber dashed when T1 hit or SL trailed)
-        if (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01) {
-          const yTrail = yOf(ch.active_sl);
-          ctx.save();
-          ctx.setLineDash([6, 4]);
-          ctx.strokeStyle = "#f59e0b";
-          ctx.lineWidth = 2;
+          // SL line
+          ctx.strokeStyle = "#ef5350";
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.moveTo(rx0, yTrail);
-          ctx.lineTo(padL + plotW, yTrail);
+          ctx.moveTo(rx0, ySl);
+          ctx.lineTo(rx1, ySl);
+          ctx.stroke();
+
+          // Target 1 line
+          ctx.strokeStyle = "#26a69a";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(rx0, yT1);
+          ctx.lineTo(rx1, yT1);
+          ctx.stroke();
+
+          // Dashed blue Entry line
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = "#3b82f6";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(rx0, yEnt);
+          ctx.lineTo(rx1, yEnt);
           ctx.stroke();
           ctx.restore();
+
+          // Inside-zone percentage labels
+          const slPctNum = ch.entry_price > 0 ? Math.abs(((ch.sl_price - ch.entry_price) / ch.entry_price) * 100) : 0;
+          const t1PctNum = ch.entry_price > 0 ? Math.abs(((ch.target1_price - ch.entry_price) / ch.entry_price) * 100) : 0;
+          const midX = Math.max(padL + 60, Math.min(padL + plotW - 60, rx0 + rw * 0.5));
+          ctx.font = "bold 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          if (slH > 18 && rw > 65) {
+            ctx.fillStyle = "rgba(252, 165, 165, 0.92)";
+            ctx.fillText(`SL -${slPctNum.toFixed(2)}%`, midX, slTop + slH / 2);
+          }
+          if (t1H > 22 && rw > 85) {
+            ctx.fillStyle = "rgba(153, 246, 228, 0.92)";
+            ctx.fillText(`Target 1 +${t1PctNum.toFixed(2)}% (1:2)`, midX, t1Top + t1H / 2);
+          }
+
+          // Active Trail SL line (amber dashed when T1 hit or SL trailed)
+          if (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01) {
+            const yTrail = yOf(ch.active_sl);
+            ctx.save();
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = "#f59e0b";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(rx0, yTrail);
+            ctx.lineTo(padL + plotW, yTrail);
+            ctx.stroke();
+            ctx.restore();
+          }
         }
       }
 
@@ -1560,7 +1656,9 @@
       const yCmp = yOf(ch.cmp);
       ctx.save();
       ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = Number(ch.return_pct) >= 0 ? "rgba(38, 166, 154, 0.75)" : "rgba(239, 83, 80, 0.75)";
+      ctx.strokeStyle = isRadar
+        ? "rgba(96, 165, 250, 0.8)"
+        : (Number(ch.return_pct) >= 0 ? "rgba(38, 166, 154, 0.75)" : "rgba(239, 83, 80, 0.75)");
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(padL, yCmp);
@@ -1595,8 +1693,8 @@
         ctx.fillRect(cx - bodyW / 2, top, bodyW, bh);
       }
 
-      // 4. Entry Breakout Triangle Marker
-      if (entryIdx >= i0 && entryIdx <= i1) {
+      // 4. Entry Breakout Triangle Marker (Open Trades Only)
+      if (!isRadar && entryIdx >= i0 && entryIdx <= i1) {
         const ex = xOf(entryIdx);
         ctx.beginPath();
         if (isLong) {
@@ -1643,14 +1741,21 @@
       ctx.fillText(fmtVol(vMax), padL + plotW + 8, volTop);
 
       // 6. Right-Axis Price Tags (collision-adjusted so labels never overlap)
-      const tags = [
-        { y: yOf(ch.sl_price), text: `SL ${Number(ch.sl_price).toFixed(2)}`, bg: "#dc2626", fg: "#fff", prio: 2 },
-        { y: yOf(ch.entry_price), text: `E ${Number(ch.entry_price).toFixed(2)}`, bg: "#2563eb", fg: "#fff", prio: 3 },
-        { y: yOf(ch.target1_price), text: `T1 ${Number(ch.target1_price).toFixed(2)}`, bg: "#0d9488", fg: "#fff", prio: 2 },
-        { y: yOf(ch.cmp), text: `CMP ${Number(ch.cmp).toFixed(2)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#e11d48", fg: "#fff", prio: 1 },
-      ];
-      if (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01) {
-        tags.push({ y: yOf(ch.active_sl), text: `TR ${Number(ch.active_sl).toFixed(2)}`, bg: "#d97706", fg: "#0b0f17", prio: 1 });
+      const fmtTagPx = (v) => Number(v).toFixed(Number(v) >= 10000 ? 1 : 2);
+      const tags = isRadar
+        ? [
+            { y: yOf(ch.resistance), text: `R ${fmtTagPx(ch.resistance)}`, bg: "#dc2626", fg: "#fff" },
+            { y: yOf(ch.support), text: `S ${fmtTagPx(ch.support)}`, bg: "#0d9488", fg: "#fff" },
+            { y: yOf(ch.cmp), text: `CMP ${fmtTagPx(ch.cmp)}`, bg: "#2563eb", fg: "#fff" },
+          ]
+        : [
+            { y: yOf(ch.sl_price), text: `SL ${fmtTagPx(ch.sl_price)}`, bg: "#dc2626", fg: "#fff" },
+            { y: yOf(ch.entry_price), text: `E ${fmtTagPx(ch.entry_price)}`, bg: "#2563eb", fg: "#fff" },
+            { y: yOf(ch.target1_price), text: `T1 ${fmtTagPx(ch.target1_price)}`, bg: "#0d9488", fg: "#fff" },
+            { y: yOf(ch.cmp), text: `CMP ${fmtTagPx(ch.cmp)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#e11d48", fg: "#fff" },
+          ];
+      if (!isRadar && (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01)) {
+        tags.push({ y: yOf(ch.active_sl), text: `TR ${fmtTagPx(ch.active_sl)}`, bg: "#d97706", fg: "#0b0f17" });
       }
       tags.forEach((t) => { t.dy = Math.max(padT + 9, Math.min(priceBottom - 9, t.y)); });
       tags.sort((a, b) => a.dy - b.dy);
@@ -1711,7 +1816,7 @@
           ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(hp.toFixed(2), px + 6, hy + 0.5);
+          ctx.fillText(hp.toFixed(hp >= 10000 ? 1 : 2), px + 6, hy + 0.5);
         }
 
         // Crosshair X IST timestamp pill
@@ -1752,7 +1857,7 @@
         if (!LC.open || !LC.chart || !LC.chart.candles.length) return;
         const pos = getLocalPos(e);
         const padL = 14;
-        const padR = 84;
+        const padR = 88;
         const plotW = Math.max(1, pos.w - padL - padR);
         const n = LC.chart.candles.length;
         const maxEnd = n + LC.rightPad;
@@ -1794,7 +1899,7 @@
         if (!LC.open) return;
         e.preventDefault();
         const pos = getLocalPos(e);
-        const plotW = Math.max(1, pos.w - 14 - 84);
+        const plotW = Math.max(1, pos.w - 14 - 88);
         const ratio = Math.max(0.05, Math.min(0.95, (pos.x - 14) / plotW));
         zoomLiveChart(e.deltaY > 0 ? 1.18 : 0.84, ratio);
       }, { passive: false });
@@ -2060,13 +2165,14 @@
           ? `<span class="badge b-t1">Re-entry</span>`
           : `<span class="badge b-neutral">Day ${r.days_in_zone}</span>`;
 
+        const radarChartKey = findRadarChartKey(r);
+        const symCell = radarChartKey
+          ? `<button class="radar-sym-btn" type="button" data-radar-key="${esc(radarChartKey)}" data-tv-url="${esc(r.tv_url || "")}" title="Open Live Channel Chart">${esc(r.symbol)} <span style="color:#60a5fa;">↗</span></button>`
+          : `<a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">${esc(r.symbol)} <span style="color:#60a5fa;">↗</span></a>`;
+
         return `
           <tr>
-            <td>
-              <a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
-                ${esc(r.symbol)} <span style="color:#60a5fa;">↗</span>
-              </a>
-            </td>
+            <td>${symCell}</td>
             <td><span class="badge b-tf">${esc((r.timeframe || "").toUpperCase())}</span></td>
             <td class="mono">${inr(r.current_price)}</td>
             <td class="mono ${edgeCls}"><strong>${Number(r.nearest_edge_pct || 0).toFixed(2)}%</strong> <span style="font-size:0.76rem;color:var(--muted);">to ${edgeArrow}</span></td>
@@ -2262,9 +2368,13 @@
         applyTabVisibility();
 
         // Keep an open Live Chart modal synced in-place on 5-minute refresh
-        if (LC.open && LC.key && LIVE_CHARTS && LIVE_CHARTS.charts && LIVE_CHARTS.charts[LC.key]) {
-          LC.chart = LIVE_CHARTS.charts[LC.key];
-          drawLiveChart();
+        if (LC.open && LC.key && LIVE_CHARTS) {
+          const store = LC.mode === "radar" ? LIVE_CHARTS.radar_charts : LIVE_CHARTS.charts;
+          if (store && store[LC.key]) {
+            LC.chart = store[LC.key];
+            updateModalHeader(LC.chart, LC.mode);
+            drawLiveChart();
+          }
         }
       } catch (e) {
         errEl.classList.remove("hidden");
@@ -2665,11 +2775,16 @@
 
     document.getElementById("refreshBtn").addEventListener("click", refreshAll);
 
-    // Event delegation for Live Chart buttons inside Open Position cards
+    // Event delegation for Live Chart buttons (Open Positions + Active Radar)
     document.getElementById("openGrid").addEventListener("click", (e) => {
       const btn = e.target.closest(".live-chart-btn");
       if (!btn) return;
-      openLiveChartModal(btn.dataset.chartKey, btn.dataset.tvUrl);
+      openLiveChartModal(btn.dataset.chartKey, btn.dataset.tvUrl, "trade");
+    });
+    document.getElementById("radarBody").addEventListener("click", (e) => {
+      const btn = e.target.closest(".radar-sym-btn");
+      if (!btn) return;
+      openLiveChartModal(btn.dataset.radarKey, btn.dataset.tvUrl, "radar");
     });
     wireLiveChartInteractions();
 
