@@ -115,6 +115,7 @@ JOURNAL_COLUMNS = [
     "peak_2w_date",
     "track_2w_status",
     "outcome_alert",
+    "t1_hit_ts",
 ]
 
 # Set BYPASS_GUARDS=true via manual GitHub Actions dropdown to test off-hours/weekends
@@ -433,6 +434,7 @@ def export_live_charts(journal_rows, candles_map, ist_now, watchlist_items=None)
             "active_sl": round(active_sl, 2),
             "target1_price": round(t1_px, 2),
             "t1_hit": t1_hit,
+            "t1_hit_ts": (row.get("t1_hit_ts") or "").strip(),
             "cmp": round(cmp_px, 2),
             "return_pct": _safe_float(row.get("return_pct"), 0.0),
             "peak_pct": _safe_float(row.get("peak_pct"), 0.0),
@@ -565,7 +567,7 @@ def export_live_charts(journal_rows, candles_map, ist_now, watchlist_items=None)
 def load_trade_journal():
     """
     Load permanent trade ledger rows, auto-migrate legacy schema rows cleanly
-    (including adding the cmp column), and purge all legacy Cash-segment rows
+    (including adding the cmp and t1_hit_ts columns), and purge all legacy Cash-segment rows
     so journal tracks F&O trades exclusively.
     Returns (rows, file_existed, schema_migrated).
     """
@@ -734,6 +736,7 @@ def append_breakout_to_journal(journal_rows, item, event_info):
         "peak_2w_date": entry_ts_dt.strftime("%Y-%m-%d"),
         "track_2w_status": "TRACKING",
         "outcome_alert": "",
+        "t1_hit_ts": "",
     }
     journal_rows.append(row)
     print(
@@ -930,6 +933,15 @@ def update_open_journal_trades(journal_rows, candles_map):
                     outcome_alert = "SL"
                     time.sleep(0.5)
 
+        # Preserve frozen t1_hit_ts once recorded; auto-backfill on first T1 cross
+        existing_t1_ts = (row.get("t1_hit_ts") or "").strip()
+        if existing_t1_ts:
+            saved_t1_hit_ts = existing_t1_ts
+        elif t1_hit and t1_event_ts is not None:
+            saved_t1_hit_ts = t1_event_ts.isoformat()
+        else:
+            saved_t1_hit_ts = ""
+
         saved_cmp = exit_price_val if new_status == "CLOSED" else latest_cmp
 
         updated = {
@@ -946,6 +958,7 @@ def update_open_journal_trades(journal_rows, candles_map):
             "bars_held": bars_held,
             "status": new_status,
             "outcome_alert": outcome_alert,
+            "t1_hit_ts": saved_t1_hit_ts,
         }
 
         if any(str(row.get(k, "")) != str(v) for k, v in updated.items()):
@@ -1423,10 +1436,10 @@ def send_trade_outcome_alert(row, outcome_type, event_ts, level_px, pct_val, cmp
 def send_eod_journal_recap(journal_rows, ist_now):
     """
     Post a single EOD Journal Recap to Discord listing:
-    - Trades closed today
-    - Open positions with live CMP, return, T1 status, and Active SL (for Dhan order updates)
-    - Closed trades that hit a new 14-day peak today or completed Day 14 (DONE)
-    - All-time T1-based Strategy Win Rate & Net MTM summary (matches dashboard_exporter.py)
+- Trades closed today
+- Open positions with live CMP, return, T1 status, and Active SL (for Dhan order updates)
+- Closed trades that hit a new 14-day peak today or completed Day 14 (DONE)
+- All-time T1-based Strategy Win Rate & Net MTM summary (matches dashboard_exporter.py)
     Returns True if posted successfully, False otherwise.
     """
     if not DISCORD_JOURNAL_WEBHOOK or not journal_rows:
