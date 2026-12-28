@@ -829,6 +829,26 @@
             <div class="section-head">
               <div class="section-title" id="openSecTitle">📌 Open F&O Positions (Live SL & Target Tracker)</div>
               <button class="btn hidden" id="openViewAllBtn" type="button">View All Open →</button>
+              <div class="controls hidden" id="openControls">
+                <select class="select" id="openSide">
+                  <option value="ALL">Long & Short</option>
+                  <option value="LONG">Long Only</option>
+                  <option value="SHORT">Short Only</option>
+                </select>
+                <select class="select" id="openPnl">
+                  <option value="ALL">Profit & Loss</option>
+                  <option value="PROFIT">In Profit</option>
+                  <option value="LOSS">In Loss</option>
+                </select>
+                <select class="select" id="openSort">
+                  <option value="default">Sort: T1 First</option>
+                  <option value="profit">Sort: Highest Profit</option>
+                  <option value="loss">Sort: Biggest Loss</option>
+                  <option value="sl">Sort: Tightest SL Buffer</option>
+                  <option value="newest">Sort: Newest Entry</option>
+                </select>
+                <button class="btn hidden" id="openResetBtn" type="button" style="padding:7px 11px;font-size:0.8rem;">Reset</button>
+              </div>
             </div>
             <div class="open-grid" id="openGrid"></div>
           </section>
@@ -1132,6 +1152,29 @@
       });
     };
 
+    function formatT1Duration(entryTs, t1HitTs) {
+      if (!entryTs || !t1HitTs) return "";
+      const e = new Date(entryTs);
+      const t = new Date(t1HitTs);
+      if (Number.isNaN(e.getTime()) || Number.isNaN(t.getTime())) return "";
+      const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+      const eDay = Math.floor((e.getTime() + IST_OFFSET_MS) / 86400000);
+      const tDay = Math.floor((t.getTime() + IST_OFFSET_MS) / 86400000);
+      const calDays = Math.max(0, tDay - eDay);
+      if (calDays === 0) {
+        const deltaSecs = Math.max(0, (t.getTime() - e.getTime()) / 1000);
+        const hrs = Math.max(1, Math.round(deltaSecs / 3600));
+        return `${hrs}H`;
+      }
+      if (calDays < 30) return `${calDays}D`;
+      return `${Math.floor(calDays / 30)}M`;
+    }
+
+    function getT1BadgeText(obj) {
+      const dur = (obj && obj.t1_time_label) || formatT1Duration(obj?.entry_ts, obj?.t1_hit_ts);
+      return dur ? `🎯 T1 HIT - ${dur} · TRAIL ACTIVE` : `🎯 T1 HIT · TRAIL ACTIVE`;
+    }
+
     const IST_FMT = new Intl.DateTimeFormat("en-IN", {
       timeZone: "Asia/Kolkata",
       day: "2-digit",
@@ -1262,7 +1305,7 @@
         const pnlCls = clsSign(ch.return_pct);
         document.getElementById("lcBadges").innerHTML = `
           <span class="badge ${isLong ? "b-long" : "b-short"}">${dirTxt}</span>
-          ${ch.t1_hit ? `<span class="badge b-t1">🎯 T1 HIT · TRAIL ACTIVE</span>` : ""}
+          ${ch.t1_hit ? `<span class="badge b-t1">${esc(getT1BadgeText(ch))}</span>` : ""}
           <span class="badge b-neutral ${pnlCls}" style="font-family:var(--mono);">${pct(ch.return_pct)}</span>
         `;
         document.getElementById("lcMeta").textContent =
@@ -2042,34 +2085,79 @@
       const el = document.getElementById("openGrid");
       const titleEl = document.getElementById("openSecTitle");
       const viewAllBtn = document.getElementById("openViewAllBtn");
+      const controlsEl = document.getElementById("openControls");
+      const resetBtn = document.getElementById("openResetBtn");
 
       if (!trades || !trades.length) {
         if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
         if (viewAllBtn) viewAllBtn.classList.add("hidden");
+        if (controlsEl) controlsEl.classList.add("hidden");
         el.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">No open F&O positions right now. Confirmed breakouts will appear here automatically on the next 15-minute Watchdog sync.</div>`;
         return;
       }
 
-      let displayList = trades.map((t) => ({ trade: t, spotBadge: "" }));
+      let displayList = [];
 
-      if (ACTIVE_TAB === "overview" && trades.length > 2) {
-        const ranked = [...trades].sort((a, b) => Number(b.return_pct || 0) - Number(a.return_pct || 0));
-        const topWinner = ranked[0];
-        const topLoser = ranked[ranked.length - 1];
-        const loserLabel = Number(topLoser.return_pct || 0) < 0 ? "📉 TOP LOSER" : "📉 LOWEST P&L";
+      if (ACTIVE_TAB === "overview") {
+        if (controlsEl) controlsEl.classList.add("hidden");
+        if (trades.length > 2) {
+          const ranked = [...trades].sort((a, b) => Number(b.return_pct || 0) - Number(a.return_pct || 0));
+          const topWinner = ranked[0];
+          const topLoser = ranked[ranked.length - 1];
+          const loserLabel = Number(topLoser.return_pct || 0) < 0 ? "📉 TOP LOSER" : "📉 LOWEST P&L";
 
-        displayList = [
-          { trade: topWinner, spotBadge: `<span class="badge b-long">🏆 TOP WINNER</span>` },
-          { trade: topLoser, spotBadge: `<span class="badge b-short">${loserLabel}</span>` },
-        ];
-        if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Top Winner & Bottom Mover)";
-        if (viewAllBtn) {
-          viewAllBtn.textContent = `View All ${trades.length} Open →`;
-          viewAllBtn.classList.remove("hidden");
+          displayList = [
+            { trade: topWinner, spotBadge: `<span class="badge b-long">🏆 TOP WINNER</span>` },
+            { trade: topLoser, spotBadge: `<span class="badge b-short">${loserLabel}</span>` },
+          ];
+          if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Top Winner & Bottom Mover)";
+          if (viewAllBtn) {
+            viewAllBtn.textContent = `View All ${trades.length} Open →`;
+            viewAllBtn.classList.remove("hidden");
+          }
+        } else {
+          displayList = trades.map((t) => ({ trade: t, spotBadge: "" }));
+          if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
+          if (viewAllBtn) viewAllBtn.classList.add("hidden");
         }
       } else {
-        if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
         if (viewAllBtn) viewAllBtn.classList.add("hidden");
+        if (controlsEl) controlsEl.classList.remove("hidden");
+
+        const side = document.getElementById("openSide").value;
+        const pnl = document.getElementById("openPnl").value;
+        const sortBy = document.getElementById("openSort").value;
+        const isFiltered = side !== "ALL" || pnl !== "ALL" || sortBy !== "default";
+        if (resetBtn) resetBtn.classList.toggle("hidden", !isFiltered);
+
+        let filtered = trades.filter((t) => {
+          if (side !== "ALL" && t.side_label !== side) return false;
+          const ret = Number(t.return_pct || 0);
+          if (pnl === "PROFIT" && ret <= 0) return false;
+          if (pnl === "LOSS" && ret >= 0) return false;
+          return true;
+        });
+
+        filtered.sort((a, b) => {
+          if (sortBy === "profit") return Number(b.return_pct || 0) - Number(a.return_pct || 0);
+          if (sortBy === "loss") return Number(a.return_pct || 0) - Number(b.return_pct || 0);
+          if (sortBy === "sl") return Number(a.sl_buffer_pct ?? 999) - Number(b.sl_buffer_pct ?? 999);
+          if (sortBy === "newest") return String(b.entry_ts || "").localeCompare(String(a.entry_ts || ""));
+          return (Number(Boolean(b.t1_hit)) - Number(Boolean(a.t1_hit))) || (Number(b.return_pct || 0) - Number(a.return_pct || 0));
+        });
+
+        if (titleEl) {
+          titleEl.textContent = (side !== "ALL" || pnl !== "ALL")
+            ? `📌 Open F&O Positions (${filtered.length} of ${trades.length})`
+            : "📌 Open F&O Positions (Live SL & Target Tracker)";
+        }
+
+        if (!filtered.length) {
+          el.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">No open F&O positions match this filter.</div>`;
+          return;
+        }
+
+        displayList = filtered.map((t) => ({ trade: t, spotBadge: "" }));
       }
 
       el.innerHTML = displayList.map(({ trade: t, spotBadge }) => {
@@ -2078,7 +2166,7 @@
         const pnlCls = clsSign(t.return_pct);
         const dotColor = t.return_pct >= 0 ? "var(--green)" : "var(--red)";
         const t1Badge = t.t1_hit
-          ? `<span class="badge b-t1">🎯 T1 HIT · TRAIL ACTIVE</span>`
+          ? `<span class="badge b-t1">${esc(getT1BadgeText(t))}</span>`
           : "";
         const slNote = t.t1_hit
           ? `<span class="pos">Locks ${pct(t.sl_locked_pct)}</span>`
@@ -2807,6 +2895,19 @@
     document.getElementById("openViewAllBtn").addEventListener("click", () => {
       ACTIVE_TAB = "open";
       applyTabVisibility();
+    });
+
+    ["openSide", "openPnl", "openSort"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", () => {
+        if (STATE) renderOpenTrades(STATE.open_trades || []);
+      });
+    });
+
+    document.getElementById("openResetBtn").addEventListener("click", () => {
+      document.getElementById("openSide").value = "ALL";
+      document.getElementById("openPnl").value = "ALL";
+      document.getElementById("openSort").value = "default";
+      if (STATE) renderOpenTrades(STATE.open_trades || []);
     });
 
     // Event delegation for Live Chart buttons (Open Positions + Active Radar)
