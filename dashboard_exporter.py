@@ -41,6 +41,48 @@ def _safe_int(val, default=0):
         return default
 
 
+def _parse_iso_ist(ts_str):
+    raw = str(ts_str or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=IST)
+        return dt.astimezone(IST)
+    except Exception:
+        return None
+
+
+def _compute_t1_duration(entry_ts_str, t1_hit_ts_str):
+    """
+    Compute elapsed time from entry to Target 1 hit (IST calendar basis):
+    - Same calendar day: hours rounded to nearest whole hour, minimum 1H ('1H', '3H')
+    - 1 to 29 calendar days: days ('1D', '10D')
+    - 30+ calendar days: months ('1M', '2M')
+    Returns (label, cal_days, elapsed_hours).
+    """
+    entry_dt = _parse_iso_ist(entry_ts_str)
+    t1_dt = _parse_iso_ist(t1_hit_ts_str)
+    if entry_dt is None or t1_dt is None:
+        return "", None, None
+
+    delta_secs = max(0.0, (t1_dt - entry_dt).total_seconds())
+    elapsed_hours = round(delta_secs / 3600.0, 1)
+    cal_days = max(0, (t1_dt.date() - entry_dt.date()).days)
+
+    if cal_days == 0:
+        hrs = max(1, int(round(delta_secs / 3600.0)))
+        label = f"{hrs}H"
+    elif cal_days < 30:
+        label = f"{cal_days}D"
+    else:
+        months = cal_days // 30
+        label = f"{months}M"
+
+    return label, cal_days, elapsed_hours
+
+
 def _to_tv_url(symbol, tf):
     clean = str(symbol or "").strip().upper().replace("&", "_").replace("-", "_")
     interval = TV_INTERVAL_MAP.get(str(tf or "1h").lower(), "60")
@@ -76,9 +118,9 @@ def _extract_live_cmp(candles_map, symbol, tf):
 def _compute_group_stats(rows):
     """
     Compute T1-based strategy performance stats for a group of trades.
-    - Win: any trade (open trailing or closed) that cleared Target 1 (t1_hit == True)
-    - Loss: any closed trade stopped out before Target 1 (STOPPED_SL)
-    - Pending: open trades that have not hit T1 or SL yet (excluded from win-rate denominator)
+- Win: any trade (open trailing or closed) that cleared Target 1 (t1_hit == True)
+- Loss: any closed trade stopped out before Target 1 (STOPPED_SL)
+- Pending: open trades that have not hit T1 or SL yet (excluded from win-rate denominator)
     """
     total = len(rows)
     closed = [r for r in rows if r["status"] == "CLOSED"]
@@ -150,6 +192,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                 tf = (r.get("timeframe") or "1h").strip().lower()
                 direction = (r.get("direction") or "UPSIDE").strip().upper()
                 status = (r.get("status") or "OPEN").strip().upper()
+                entry_ts_str = (r.get("entry_ts") or "").strip()
                 entry_px = round(_safe_float(r.get("entry_price")), 2)
                 sl_px = round(_safe_float(r.get("sl_price")), 2)
                 t1_px = round(_safe_float(r.get("target1_price")), 2)
@@ -159,6 +202,12 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                 peak_px = round(_safe_float(r.get("peak_price"), entry_px), 2)
                 max_dd = round(_safe_float(r.get("max_drawdown_pct")), 2)
                 t1_hit = str(r.get("t1_hit", "")).strip().lower() == "true"
+                t1_hit_ts = (r.get("t1_hit_ts") or "").strip()
+
+                if t1_hit and t1_hit_ts:
+                    t1_time_label, t1_days, t1_hours = _compute_t1_duration(entry_ts_str, t1_hit_ts)
+                else:
+                    t1_time_label, t1_days, t1_hours = "", None, None
 
                 # Determine CMP for OPEN trades (live candle -> journal cmp column -> previous JSON CMP -> return_pct math)
                 cmp_px = None
@@ -221,7 +270,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                     "support": round(_safe_float(r.get("support")), 2),
                     "height_pct": round(_safe_float(r.get("height_pct")), 2),
                     "score": round(_safe_float(r.get("score")), 1),
-                    "entry_ts": (r.get("entry_ts") or "").strip(),
+                    "entry_ts": entry_ts_str,
                     "entry_price": entry_px,
                     "cmp": cmp_px,
                     "sl_price": sl_px,
@@ -233,6 +282,10 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                     "gap_tag": (r.get("gap_tag") or "NONE").strip(),
                     "candle_strength": round(_safe_float(r.get("candle_strength")), 2),
                     "t1_hit": t1_hit,
+                    "t1_hit_ts": t1_hit_ts,
+                    "t1_time_label": t1_time_label,
+                    "t1_days": t1_days,
+                    "t1_hours": t1_hours,
                     "sl_locked_pct": sl_locked_pct,
                     "dist_to_t1_pct": dist_to_t1_pct,
                     "sl_buffer_pct": sl_buffer_pct,
