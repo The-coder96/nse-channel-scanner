@@ -1,9 +1,9 @@
 {
   "meta": {
-    "generated_at_iso": "2026-12-28T16:30:47.882725+05:30",
-    "generated_at_ist": "28 Dec 2026, 04:30 PM IST",
-    "last_source": "scanner",
-    "last_watchdog_sync_ist": "28 Dec 2026, 03:31 PM IST",
+    "generated_at_iso": "2026-12-29T09:16:38.181367+05:30",
+    "generated_at_ist": "29 Dec 2026, 09:16 AM IST",
+    "last_source": "watchdog",
+    "last_watchdog_sync_ist": "29 Dec 2026, 09:16 AM IST",
     "last_scanner_sync_ist": "28 Dec 2026, 04:30 PM IST",
     "universe": "NSE F&O Only"
   },
@@ -23,8 +23,8 @@
     "strategy_win_rate_pct": 40.0,
     "closed_net_return_pct": -10.44,
     "closed_avg_return_pct": -1.74,
-    "open_net_mtm_pct": 23.32,
-    "all_net_mtm_pct": 12.88,
+    "open_net_mtm_pct": 23.12,
+    "all_net_mtm_pct": 12.68,
     "t1_hit_count": 4,
     "t1_hit_rate_pct": 28.6,
     "radar_count": 1,
@@ -48,9 +48,9 @@
         "closed_win_rate_pct": 0.0,
         "t1_hits": 3,
         "closed_net_pct": -5.35,
-        "open_net_pct": 18.54,
-        "net_mtm_pct": 13.19,
-        "avg_ret_pct": 1.88
+        "open_net_pct": 18.42,
+        "net_mtm_pct": 13.07,
+        "avg_ret_pct": 1.87
       },
       "15m": {
         "total": 7,
@@ -66,9 +66,9 @@
         "closed_win_rate_pct": 0.0,
         "t1_hits": 1,
         "closed_net_pct": -5.09,
-        "open_net_pct": 4.78,
-        "net_mtm_pct": -0.31,
-        "avg_ret_pct": -0.04
+        "open_net_pct": 4.7,
+        "net_mtm_pct": -0.39,
+        "avg_ret_pct": -0.06
       }
     },
     "by_direction": {
@@ -86,9 +86,9 @@
         "closed_win_rate_pct": 0.0,
         "t1_hits": 1,
         "closed_net_pct": -4.19,
-        "open_net_pct": 2.26,
-        "net_mtm_pct": -1.93,
-        "avg_ret_pct": -0.32
+        "open_net_pct": 2.14,
+        "net_mtm_pct": -2.05,
+        "avg_ret_pct": -0.34
       },
       "DOWNSIDE": {
         "total": 8,
@@ -104,9 +104,9 @@
         "closed_win_rate_pct": 0.0,
         "t1_hits": 3,
         "closed_net_pct": -6.25,
-        "open_net_pct": 21.06,
-        "net_mtm_pct": 14.81,
-        "avg_ret_pct": 1.85
+        "open_net_pct": 20.98,
+        "net_mtm_pct": 14.73,
+        "avg_ret_pct": 1.84
       }
     }
   },
@@ -174,8 +174,8 @@
     },
     {
       "label": "Live (+8 Open)",
-      "cum_pct": 12.88,
-      "trade_pct": 23.32,
+      "cum_pct": 12.68,
+      "trade_pct": 23.12,
       "symbol": "OPEN MTM",
       "type": "open_mtm"
     }
@@ -439,7 +439,7 @@
       "score": 83.9,
       "entry_ts": "2026-12-18T09:15:00+05:30",
       "entry_price": 4188.1,
-      "cmp": 4220.0,
+      "cmp": 4215.0,
       "sl_price": 4077.07,
       "active_sl": 4077.07,
       "target1_price": 4410.17,
@@ -454,18 +454,18 @@
       "t1_days": null,
       "t1_hours": null,
       "sl_locked_pct": -2.65,
-      "dist_to_t1_pct": 4.51,
-      "sl_buffer_pct": 3.39,
-      "bar_pct": 42.9,
+      "dist_to_t1_pct": 4.63,
+      "sl_buffer_pct": 3.27,
+      "bar_pct": 41.4,
       "active_sl_bar_pct": 0.0,
-      "to_t1_pct": 14.4,
+      "to_t1_pct": 12.1,
       "peak_price": 4385.6,
       "peak_pct": 4.72,
       "max_drawdown_pct": 0.98,
       "exit_ts": "",
       "exit_price": null,
       "exit_reason": "",
-      "return_pct": 0.76,
+      "return_pct": 0.64,
       "bars_held": 41,
       "status": "OPEN",
       "peak_2w_price": 4386.9,
@@ -488,7 +488,7 @@
       "score": 79.0,
       "entry_ts": "2026-12-24T11:45:00+05:30",
       "entry_price": 414.65,
-      "cmp": 411.85,
+      "cmp": 412.15,
       "sl_price": 418.84,
       "active_sl": 418.84,
       "target1_price": 406.26,
@@ -503,18 +503,18 @@
       "t1_days": null,
       "t1_hours": null,
       "sl_locked_pct": -1.01,
-      "dist_to_t1_pct": 1.36,
-      "sl_buffer_pct": 1.7,
-      "bar_pct": 55.6,
+      "dist_to_t1_pct": 1.43,
+      "sl_buffer_pct": 1.62,
+      "bar_pct": 53.2,
       "active_sl_bar_pct": 0.0,
-      "to_t1_pct": 33.4,
+      "to_t1_pct": 29.8,
       "peak_price": 408.6,
       "peak_pct": 1.46,
       "max_drawdown_pct": 0.27,
       "exit_ts": "",
       "exit_price": null,
       "exit_reason": "",
-      "return_pct": 0.68,
+      "return_pct": 0.6,
       "bars_held": 39,
       "status": "OPEN",
       "peak_2w_price": 408.6,
