@@ -708,6 +708,78 @@
       padding: 18px;
     }
     .chart-title { font-size: 0.96rem; font-weight: 700; margin-bottom: 14px; color: var(--text); }
+    .chart-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .chart-title-row .chart-title { margin-bottom: 0; }
+    .chart-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .metric-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .metric-pill.pos {
+      color: var(--green);
+      background: var(--green-bg);
+      border-color: rgba(38, 166, 154, 0.38);
+    }
+    .metric-pill.neg {
+      color: var(--red);
+      background: var(--red-bg);
+      border-color: rgba(239, 83, 80, 0.38);
+    }
+    .session-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #64748b;
+    }
+    .session-dot.closed { background: #64748b; }
+    .session-dot.paused { background: var(--amber); }
+    .session-dot.live {
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(38, 166, 154, 0.8);
+      animation: sessionPulse 2s ease-in-out infinite;
+    }
+    @keyframes sessionPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.86); }
+    }
+    .closed-table { font-size: 0.79rem; }
+    .closed-table th {
+      padding: 10px 7px;
+      font-size: 0.67rem;
+      letter-spacing: 0.02em;
+    }
+    .closed-table td { padding: 10px 7px; }
+    .closed-table .badge {
+      font-size: 0.66rem;
+      padding: 2px 6px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .closed-table .closed-sym-btn { font-size: 0.83rem; gap: 4px; }
+    .closed-table .closed-sym-cue { font-size: 0.72rem; }
     .chart-box { position: relative; height: 270px; }
 
     .breakdown-grid {
@@ -934,6 +1006,7 @@
             <!-- Channel sync pills -->
             <span class="pill" id="pillChWatchdog">Watchdog: <strong id="syncWatchdog">Loading...</strong></span>
             <span class="pill" id="pillChScanner">Scanner: <strong id="syncScanner">Loading...</strong></span>
+            <span class="pill" id="pillLiveSession"><span class="session-dot closed" id="sessionDot"></span><strong id="sessionText">Checking...</strong></span>
 
             <!-- Watchdog sync pill -->
             <span class="pill hidden" id="pillWdSync">Journal Updated: <strong id="syncWdDate">Loading...</strong></span>
@@ -989,8 +1062,9 @@
           <!-- ACTIVE RADAR -->
           <section class="section" id="secRadar">
             <div class="section-head">
-              <div class="section-title">📡 Active Channel Radar (Armed — Not Yet Broken Out)</div>
-              <div class="controls">
+              <div class="section-title" id="radarSecTitle">📡 Active Channel Radar (Armed — Not Yet Broken Out)</div>
+              <button class="btn hidden" id="radarViewAllBtn" type="button">View All Radar →</button>
+              <div class="controls" id="radarControls">
                 <input class="input" id="radarSearch" type="search" placeholder="Search symbol..." />
                 <select class="select" id="radarTf">
                   <option value="ALL">All Timeframes</option>
@@ -1034,7 +1108,10 @@
 
             <div class="charts-grid">
               <div class="chart-card">
-                <div class="chart-title">Cumulative Return Curve (% Realized + Live Open MTM)</div>
+                <div class="chart-title-row">
+                  <div class="chart-title">Cumulative Return Curve (% Realized + Live Open MTM)</div>
+                  <div class="chart-pills" id="equityMetricsPills"></div>
+                </div>
                 <div class="chart-box"><canvas id="equityChart"></canvas></div>
               </div>
               <div class="chart-card">
@@ -1044,9 +1121,10 @@
               </div>
             </div>
 
-            <div class="section-head" style="margin-top: 18px;">
+            <div class="section-head" id="closedLogHead" style="margin-top: 18px;">
               <div class="section-title">📚 Closed Trades Log</div>
-              <div class="controls">
+              <button class="btn hidden" id="closedViewAllBtn" type="button">View All Closed →</button>
+              <div class="controls" id="closedControls">
                 <input class="input" id="closedSearch" type="search" placeholder="Search symbol..." />
                 <select class="select" id="closedTf">
                   <option value="ALL">All TF</option>
@@ -1067,7 +1145,7 @@
             </div>
             <div class="table-card">
               <div class="table-scroll">
-                <table>
+                <table class="closed-table">
                   <thead>
                     <tr>
                       <th>Symbol</th>
@@ -1423,12 +1501,16 @@
         const edgeArrow = ch.nearest_edge === "Resistance" ? "▲ Res" : "▼ Sup";
         const edgePct = Number(ch.nearest_edge_pct || 0).toFixed(2);
         const trigBuf = Number(ch.breakout_buffer_pct || 0);
+        const radarMeta = (STATE && Array.isArray(STATE.radar))
+          ? STATE.radar.find((r) => r.key === ch.key || (r.symbol === ch.symbol && r.timeframe === ch.timeframe))
+          : null;
+        const dayNum = ch.days_in_zone ?? radarMeta?.days_in_zone ?? 1;
         document.getElementById("lcBadges").innerHTML = `
-          <span class="badge b-t1">ARMED · RADAR</span>
+          <span class="badge b-t1">ARMED RADAR</span>
           <span class="badge b-neutral" style="font-family:var(--mono);color:var(--amber);">${edgePct}% to ${edgeArrow}</span>
         `;
         document.getElementById("lcMeta").textContent =
-          `Score ${Number(ch.score || 0).toFixed(1)}/100 · Box ${inr(ch.support)} – ${inr(ch.resistance)} (${Number(ch.height_pct || 0).toFixed(2)}%) · CMP ${inr(ch.cmp)} · ${ch.touches || 0}T · ${ch.bars || 0}b`;
+          `Score ${Number(ch.score || 0).toFixed(1)}/100 · Box ${Number(ch.height_pct || 0).toFixed(2)}% · ${ch.touches || 0} touches · ${ch.bars || 0} bars · Day ${dayNum}`;
         document.getElementById("lcLegend").innerHTML = `
           <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
           <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
@@ -1484,6 +1566,11 @@
         document.getElementById("lcUpdated").textContent = ch.frozen
           ? "Frozen Snapshot · Exit Day EOD · Scroll to zoom · Drag to pan"
           : "Updating until 3:30 PM IST · Scroll to zoom · Drag to pan";
+      } else if (isRadar) {
+        const rUpd = (LIVE_CHARTS && (LIVE_CHARTS.radar_updated_ist || LIVE_CHARTS.updated_ist)) || "";
+        document.getElementById("lcUpdated").textContent = rUpd
+          ? `Live Radar · Synced ${rUpd} · Scroll to zoom · Drag to pan`
+          : "Live Radar · Scroll to zoom · Drag to pan";
       } else {
         const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
         document.getElementById("lcUpdated").textContent = upd
@@ -2336,6 +2423,7 @@
       document.getElementById("wsWatchdog").classList.toggle("hidden", isCh);
       document.getElementById("pillChWatchdog").classList.toggle("hidden", !isCh);
       document.getElementById("pillChScanner").classList.toggle("hidden", !isCh);
+      document.getElementById("pillLiveSession").classList.toggle("hidden", !isCh);
       document.getElementById("pillWdSync").classList.toggle("hidden", isCh);
 
       if (isCh) {
@@ -2349,6 +2437,58 @@
       closeMobileSidebar();
     }
 
+    function computeLiveSessionStatus(nowDate, lastWatchdogSyncIst) {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        weekday: "short",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(nowDate);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || "";
+      const weekday = get("weekday");
+      const day = get("day");
+      const month = get("month");
+      const year = get("year");
+      const hour = Number(get("hour")) % 24;
+      const minute = Number(get("minute"));
+      const mins = hour * 60 + minute;
+
+      const isWeekend = weekday === "Sat" || weekday === "Sun";
+      if (isWeekend || mins < 9 * 60 + 15 || mins > 15 * 60 + 35) {
+        return { state: "closed", text: "Market Closed" };
+      }
+
+      const todayIstStr = `${day} ${month} ${year}`;
+      const syncRaw = String(lastWatchdogSyncIst || "").trim();
+      const syncMatch = syncRaw.match(/^(\d{2}\s+[A-Za-z]{3}\s+\d{4})/);
+      const syncDateStr = syncMatch ? syncMatch[1] : "";
+      const hasTodaySync = syncDateStr.toLowerCase() === todayIstStr.toLowerCase();
+
+      if (mins >= 9 * 60 + 45 && !hasTodaySync) {
+        return { state: "paused", text: "Holiday / Paused" };
+      }
+
+      const slots = [1, 16, 31, 46];
+      let nextMin = slots.find((s) => s > minute);
+      let diff = nextMin !== undefined ? (nextMin - minute) : (61 - minute);
+      diff = Math.max(1, Math.min(15, diff));
+      return { state: "live", text: `Live · Next sync ~${diff}m` };
+    }
+
+    function updateLiveSessionPill() {
+      const dot = document.getElementById("sessionDot");
+      const txt = document.getElementById("sessionText");
+      if (!dot || !txt) return;
+      const lastWd = (STATE && STATE.meta && STATE.meta.last_watchdog_sync_ist) || "";
+      const status = computeLiveSessionStatus(new Date(), lastWd);
+      dot.className = `session-dot ${status.state}`;
+      txt.textContent = status.text;
+    }
+
     // ---------------------------------------------------------
     // WORKSPACE 1: CHANNEL BREAKOUTS
     // ---------------------------------------------------------
@@ -2359,7 +2499,11 @@
       document.getElementById("secOpen").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "open");
       document.getElementById("secRadar").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "radar");
       document.getElementById("secClosed").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "closed");
-      if (STATE) renderOpenTrades(STATE.open_trades || []);
+      if (STATE) {
+        renderOpenTrades(STATE.open_trades || []);
+        renderRadar();
+        renderClosedTrades();
+      }
     }
 
     function renderKPIs(s) {
@@ -2593,21 +2737,44 @@
 
     function renderRadar() {
       const items = (STATE && STATE.radar) ? STATE.radar : [];
-      const q = document.getElementById("radarSearch").value.trim().toUpperCase();
-      const tf = document.getElementById("radarTf").value;
-      const sortBy = document.getElementById("radarSort").value;
+      const isOverview = ACTIVE_TAB === "overview";
+      const titleEl = document.getElementById("radarSecTitle");
+      const viewAllBtn = document.getElementById("radarViewAllBtn");
+      const controlsEl = document.getElementById("radarControls");
 
-      let filtered = items.filter((r) => {
-        if (q && !r.symbol.includes(q)) return false;
-        if (tf !== "ALL" && r.timeframe !== tf) return false;
-        return true;
-      });
+      if (titleEl) {
+        titleEl.textContent = isOverview
+          ? "📡 Active Channel Radar (Top 3 Closest to Edge)"
+          : "📡 Active Channel Radar (Armed — Not Yet Broken Out)";
+      }
+      if (controlsEl) controlsEl.classList.toggle("hidden", isOverview);
+      if (viewAllBtn) {
+        viewAllBtn.classList.toggle("hidden", !isOverview || items.length === 0);
+        if (isOverview && items.length > 0) {
+          viewAllBtn.textContent = `View All ${items.length} Radar →`;
+        }
+      }
 
-      filtered.sort((a, b) => {
-        if (sortBy === "score") return b.score - a.score;
-        if (sortBy === "height") return a.height_pct - b.height_pct;
-        return a.nearest_edge_pct - b.nearest_edge_pct;
-      });
+      let filtered;
+      if (isOverview) {
+        filtered = [...items].sort((a, b) => a.nearest_edge_pct - b.nearest_edge_pct).slice(0, 3);
+      } else {
+        const q = document.getElementById("radarSearch").value.trim().toUpperCase();
+        const tf = document.getElementById("radarTf").value;
+        const sortBy = document.getElementById("radarSort").value;
+
+        filtered = items.filter((r) => {
+          if (q && !r.symbol.includes(q)) return false;
+          if (tf !== "ALL" && r.timeframe !== tf) return false;
+          return true;
+        });
+
+        filtered.sort((a, b) => {
+          if (sortBy === "score") return b.score - a.score;
+          if (sortBy === "height") return a.height_pct - b.height_pct;
+          return a.nearest_edge_pct - b.nearest_edge_pct;
+        });
+      }
 
       const tbody = document.getElementById("radarBody");
       if (!filtered.length) {
@@ -2625,7 +2792,7 @@
 
         const radarChartKey = findRadarChartKey(r);
         const symCell = radarChartKey
-          ? `<button class="radar-sym-btn" type="button" data-radar-key="${esc(radarChartKey)}" data-tv-url="${esc(r.tv_url || "")}" title="Open Live Channel Chart">${esc(r.symbol)} <span style="color:#60a5fa;">↗</span></button>`
+          ? `<button class="radar-sym-btn" type="button" data-radar-key="${esc(radarChartKey)}" data-tv-url="${esc(r.tv_url || "")}" title="Open Live Channel Chart">${esc(r.symbol)} <span class="closed-sym-cue" aria-hidden="true">📈</span></button>`
           : `<a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">${esc(r.symbol)} <span style="color:#60a5fa;">↗</span></a>`;
 
         return `
@@ -2771,9 +2938,33 @@
         `;
       }
 
-      if (typeof Chart === "undefined") return;
-
       const curve = data.equity_curve || [];
+      const pillsEl = document.getElementById("equityMetricsPills");
+      if (pillsEl) {
+        const allTradesEq = [...(data.open_trades || []), ...(data.closed_trades || [])];
+        const totalRetSum = allTradesEq.reduce((acc, t) => acc + Number(t.return_pct || 0), 0);
+        const expectancy = allTradesEq.length > 0 ? totalRetSum / allTradesEq.length : 0;
+        const expCls = expectancy > 0 ? "pos" : (expectancy < 0 ? "neg" : "");
+        const expTxt = `${expectancy > 0 ? "+" : ""}${expectancy.toFixed(2)}%`;
+
+        let runningPeak = 0;
+        let maxDD = 0;
+        curve.forEach((p) => {
+          const val = Number(p.cum_pct || 0);
+          if (val > runningPeak) runningPeak = val;
+          const dd = val - runningPeak;
+          if (dd < maxDD) maxDD = dd;
+        });
+        const ddCls = maxDD < 0 ? "neg" : "";
+        const ddTxt = `${maxDD < 0 ? maxDD.toFixed(2) : "0.00"}%`;
+
+        pillsEl.innerHTML = `
+          <span class="metric-pill ${expCls}">Expectancy: ${expTxt} / trade</span>
+          <span class="metric-pill ${ddCls}">Max DD: ${ddTxt}</span>
+        `;
+      }
+
+      if (typeof Chart === "undefined") return;
       const labels = curve.map((p) => p.label);
       const values = curve.map((p) => p.cum_pct);
       const ptColors = curve.map((p) =>
@@ -2838,18 +3029,37 @@
 
     function renderClosedTrades() {
       const items = (STATE && STATE.closed_trades) ? STATE.closed_trades : [];
-      const q = document.getElementById("closedSearch").value.trim().toUpperCase();
-      const tf = document.getElementById("closedTf").value;
-      const side = document.getElementById("closedSide").value;
-      const reason = document.getElementById("closedReason").value;
+      const isOverview = ACTIVE_TAB === "overview";
+      const viewAllBtn = document.getElementById("closedViewAllBtn");
+      const controlsEl = document.getElementById("closedControls");
 
-      const filtered = items.filter((t) => {
-        if (q && !t.symbol.includes(q)) return false;
-        if (tf !== "ALL" && t.timeframe !== tf) return false;
-        if (side !== "ALL" && t.side_label !== side) return false;
-        if (reason !== "ALL" && t.exit_reason !== reason) return false;
-        return true;
-      });
+      if (controlsEl) controlsEl.classList.toggle("hidden", isOverview);
+      if (viewAllBtn) {
+        viewAllBtn.classList.toggle("hidden", !isOverview || items.length === 0);
+        if (isOverview && items.length > 0) {
+          viewAllBtn.textContent = `View All ${items.length} Closed →`;
+        }
+      }
+
+      let filtered;
+      if (isOverview) {
+        filtered = [...items]
+          .sort((a, b) => String(b.exit_ts || b.entry_ts || "").localeCompare(String(a.exit_ts || a.entry_ts || "")))
+          .slice(0, 3);
+      } else {
+        const q = document.getElementById("closedSearch").value.trim().toUpperCase();
+        const tf = document.getElementById("closedTf").value;
+        const side = document.getElementById("closedSide").value;
+        const reason = document.getElementById("closedReason").value;
+
+        filtered = items.filter((t) => {
+          if (q && !t.symbol.includes(q)) return false;
+          if (tf !== "ALL" && t.timeframe !== tf) return false;
+          if (side !== "ALL" && t.side_label !== side) return false;
+          if (reason !== "ALL" && t.exit_reason !== reason) return false;
+          return true;
+        });
+      }
 
       const tbody = document.getElementById("closedBody");
       if (!filtered.length) {
@@ -2907,6 +3117,7 @@
 
         document.getElementById("syncWatchdog").textContent = STATE.meta?.last_watchdog_sync_ist || "Pending";
         document.getElementById("syncScanner").textContent = STATE.meta?.last_scanner_sync_ist || "Pending";
+        updateLiveSessionPill();
         document.getElementById("cntOpen").textContent = STATE.summary?.open_count ?? 0;
         document.getElementById("cntRadar").textContent = STATE.summary?.radar_count ?? 0;
         document.getElementById("cntClosed").textContent = STATE.summary?.closed_count ?? 0;
@@ -3330,6 +3541,17 @@
       ACTIVE_TAB = "open";
       applyTabVisibility();
     });
+    document.getElementById("radarViewAllBtn").addEventListener("click", () => {
+      ACTIVE_TAB = "radar";
+      applyTabVisibility();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    document.getElementById("closedViewAllBtn").addEventListener("click", () => {
+      ACTIVE_TAB = "closed";
+      applyTabVisibility();
+      const head = document.getElementById("closedLogHead");
+      if (head) head.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
 
     ["openSide", "openPnl", "openSort"].forEach((id) => {
       document.getElementById(id).addEventListener("change", () => {
@@ -3397,8 +3619,10 @@
     document.getElementById("wdMonthSelect").addEventListener("change", renderWatchdogFunnel);
     document.getElementById("wdClosedSearch").addEventListener("input", renderWatchdogClosed);
 
+    updateLiveSessionPill();
     refreshAll();
     setInterval(refreshAll, 5 * 60 * 1000);
+    setInterval(updateLiveSessionPill, 30 * 1000);
   </script>
 </body>
 </html>

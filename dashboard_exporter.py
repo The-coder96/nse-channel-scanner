@@ -22,6 +22,7 @@ ALERT_HISTORY_FILE = "alert_history.json"
 JOURNAL_FILE = "trade_journal.csv"
 DASHBOARD_DIR = "docs"
 DASHBOARD_DATA_FILE = os.path.join(DASHBOARD_DIR, "dashboard_data.json")
+LIVE_CHARTS_FILE = os.path.join(DASHBOARD_DIR, "live_charts.json")
 CLOSED_CHARTS_DIR = os.path.join(DASHBOARD_DIR, "closed_charts")
 CLOSED_CHART_MAX_BARS = 250
 CLOSED_CHART_LEAD_BARS = 15
@@ -503,6 +504,107 @@ def sync_closed_charts(closed_trades, candles_map=None, ist_now=None):
     )
 
 
+def sync_radar_live_charts(radar_items, candles_map=None, ist_now=None):
+    """
+    Keep `radar_charts` inside docs/live_charts.json aligned with current Active Radar
+    (watchlist.json) setups while preserving existing Open Position `charts`.
+    Dropped radar stocks are automatically removed; newly scanned stocks are fetched.
+    Never writes anything into docs/closed_charts/.
+    """
+    if ist_now is None:
+        ist_now = datetime.now(tz=IST)
+
+    existing = _load_json_safe(LIVE_CHARTS_FILE, {})
+    if not isinstance(existing, dict):
+        existing = {}
+    prev_charts = existing.get("charts") if isinstance(existing.get("charts"), dict) else {}
+    prev_radar = existing.get("radar_charts") if isinstance(existing.get("radar_charts"), dict) else {}
+
+    new_radar = {}
+    fetched_count = 0
+    failed = 0
+
+    for item in radar_items:
+        key = str(item.get("key") or "").strip()
+        sym = str(item.get("symbol") or "").strip().upper()
+        tf = str(item.get("timeframe") or "1h").strip().lower()
+        res = round(_safe_float(item.get("resistance")), 2)
+        sup = round(_safe_float(item.get("support")), 2)
+        if not key or not sym or res <= sup:
+            continue
+
+        try:
+            yf_sym = f"{sym}.NS"
+            raw_bars = _extract_bars_from_df(candles_map.get(tf, {}).get(yf_sym)) if candles_map else []
+            bars = _normalize_bar_list(raw_bars, tf, ist_now, exit_dt=None, freeze=False) if raw_bars else []
+            if not bars:
+                fetched = _fetch_yf_chart_bars(sym, tf)
+                bars = _normalize_bar_list(fetched, tf, ist_now, exit_dt=None, freeze=False)
+                if bars:
+                    fetched_count += 1
+            if not bars:
+                raise ValueError("No candle bars returned")
+
+            box_bars = max(1, _safe_int(item.get("bars"), 20))
+            box_start_idx = max(0, len(bars) - box_bars)
+            start_idx = max(0, box_start_idx - 15)
+            if len(bars) - start_idx > 220:
+                start_idx = len(bars) - 220
+                box_start_idx = max(box_start_idx, start_idx)
+            sliced = bars[start_idx:]
+            if not sliced:
+                raise ValueError("Empty sliced candle payload")
+
+            box_start_unix = bars[box_start_idx][0]
+            cmp_px = round(_safe_float(item.get("current_price"), sliced[-1][4]), 2)
+            trig_buf = 0.15
+            new_radar[key] = {
+                "mode": "radar",
+                "key": key,
+                "symbol": sym,
+                "timeframe": tf,
+                "score": round(_safe_float(item.get("score")), 1),
+                "resistance": res,
+                "support": sup,
+                "height_pct": round(_safe_float(item.get("height_pct")), 2),
+                "bars": _safe_int(item.get("bars")),
+                "touches": _safe_int(item.get("touches")),
+                "days_in_zone": _safe_int(item.get("days_in_zone"), 1),
+                "box_start_unix": box_start_unix,
+                "cmp": cmp_px,
+                "nearest_edge": item.get("nearest_edge") or "Resistance",
+                "nearest_edge_pct": round(_safe_float(item.get("nearest_edge_pct")), 2),
+                "breakout_buffer_pct": trig_buf,
+                "up_trigger": round(res * (1.0 + trig_buf / 100.0), 2),
+                "dn_trigger": round(sup * (1.0 - trig_buf / 100.0), 2),
+                "candles": sliced,
+            }
+        except Exception as exc:
+            failed += 1
+            print(f"[!] Radar live chart warning for {key}: {exc}")
+            prev_entry = prev_radar.get(key)
+            if isinstance(prev_entry, dict) and isinstance(prev_entry.get("candles"), list) and prev_entry["candles"]:
+                new_radar[key] = prev_entry
+
+    out_payload = {
+        "updated_ist": existing.get("updated_ist") or ist_now.strftime("%d %b %Y, %I:%M %p IST"),
+        "updated_iso": existing.get("updated_iso") or ist_now.isoformat(),
+        "charts": prev_charts,
+        "radar_charts": new_radar,
+    }
+    if new_radar != prev_radar:
+        os.makedirs(DASHBOARD_DIR, exist_ok=True)
+        out_payload["radar_updated_ist"] = ist_now.strftime("%d %b %Y, %I:%M %p IST")
+        out_payload["radar_updated_iso"] = ist_now.isoformat()
+        _write_json_atomic(LIVE_CHARTS_FILE, out_payload)
+        print(
+            f"[+] Synced {LIVE_CHARTS_FILE} radar_charts: "
+            f"{len(new_radar)} active ({fetched_count} fetched), {failed} failed."
+        )
+    else:
+        print(f"[+] Radar live charts unchanged ({len(new_radar)} active).")
+
+
 def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
     """Build and write docs/dashboard_data.json for Cloudflare Workers static frontend."""
     if ist_now is None:
@@ -710,6 +812,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
         })
 
     radar_items.sort(key=lambda x: (x["nearest_edge_pct"], -x["score"]))
+    sync_radar_live_charts(radar_items, candles_map=candles_map, ist_now=ist_now)
 
     # 3. Equity Curve (chronological closed trades + live MTM endpoint)
     closed_chrono = sorted(closed_trades, key=lambda x: x["exit_ts"] or x["entry_ts"])
