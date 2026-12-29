@@ -52,11 +52,12 @@ jobs:
           if [ -f watchlist.json ]; then git add watchlist.json; fi
           if [ -f alert_history.json ]; then git add alert_history.json; fi
           if [ -f docs/dashboard_data.json ]; then git add docs/dashboard_data.json; fi
+          if [ -f docs/live_charts.json ]; then git add docs/live_charts.json; fi
           if [ -d docs/closed_charts ]; then git add docs/closed_charts; fi
           if git diff --staged --quiet; then
-            echo "No changes to watchlist, alert history, dashboard data, or closed charts. Skipping commit and push."
+            echo "No changes to watchlist, alert history, dashboard data, live charts, or closed charts. Skipping commit and push."
           else
-            git commit -m "Scanner: Update F&O watchlist, alert history, and dashboard data"
+            git commit -m "Scanner: Update F&O watchlist, alert history, dashboard data, and live charts"
             git pull --rebase origin main
             git push
           fi
