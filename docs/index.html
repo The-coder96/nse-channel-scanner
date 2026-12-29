@@ -695,6 +695,111 @@
     .bk-val { font-family: var(--mono); font-size: 1.3rem; font-weight: 800; margin: 5px 0; }
     .bk-meta { font-size: 0.8rem; color: var(--muted); }
 
+    .edge-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .edge-tile {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      min-width: 0;
+    }
+    .edge-pf-tile {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .edge-label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .edge-pf-val {
+      font-family: var(--mono);
+      font-size: 1.7rem;
+      font-weight: 800;
+      line-height: 1.15;
+      margin: 6px 0 4px;
+    }
+    .edge-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .edge-ring-wrap {
+      flex-shrink: 0;
+      width: 68px;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .edge-ring-svg {
+      display: block;
+      width: 68px;
+      height: 68px;
+    }
+    .edge-ring-progress {
+      transition: stroke-dashoffset 0.45s ease;
+    }
+    .edge-wl-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .edge-ratio-pill {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .edge-wl-mid {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin: 12px 0 10px;
+      font-family: var(--mono);
+      font-size: 1.28rem;
+      font-weight: 800;
+    }
+    .edge-split-bar {
+      height: 8px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      background: var(--border);
+    }
+    .edge-split-win {
+      height: 100%;
+      background: var(--green);
+      transition: width 0.45s ease;
+    }
+    .edge-split-loss {
+      height: 100%;
+      background: var(--red);
+      transition: width 0.45s ease;
+    }
+    .edge-wl-cap {
+      margin-top: 8px;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
     .empty-box {
       background: var(--surface); border: 1px dashed var(--border);
       border-radius: var(--radius); padding: 28px 18px;
@@ -724,6 +829,7 @@
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .breakdown-grid { grid-template-columns: 1fr; }
+      .edge-grid { grid-template-columns: 1fr; }
       .lc-backdrop { padding: 8px; }
       .lc-canvas-wrap { height: 55vh; min-height: 300px; }
     }
@@ -908,6 +1014,7 @@
               <div class="chart-card">
                 <div class="chart-title">F&O Strategy Breakdown (Net MTM & T1 Win Rate)</div>
                 <div class="breakdown-grid" id="breakdownGrid"></div>
+                <div class="edge-grid" id="edgeMetricsGrid"></div>
               </div>
             </div>
 
@@ -2340,6 +2447,97 @@
           </div>
         `;
       }).join("");
+
+      const edgeEl = document.getElementById("edgeMetricsGrid");
+      if (edgeEl) {
+        const allTrades = [...(data.open_trades || []), ...(data.closed_trades || [])];
+        const winners = allTrades.filter((t) => Number(t.return_pct || 0) > 0);
+        const losers = allTrades.filter((t) => Number(t.return_pct || 0) < 0);
+        const grossProfit = winners.reduce((acc, t) => acc + Number(t.return_pct || 0), 0);
+        const grossLoss = losers.reduce((acc, t) => acc + Math.abs(Number(t.return_pct || 0)), 0);
+
+        const profitFactor = grossLoss > 0
+          ? (grossProfit / grossLoss)
+          : (grossProfit > 0 ? Infinity : 0);
+
+        const avgWin = winners.length > 0 ? grossProfit / winners.length : 0;
+        const avgLoss = losers.length > 0 ? -(grossLoss / losers.length) : 0;
+        const avgLossAbs = Math.abs(avgLoss);
+
+        const payoffRatio = avgLoss < 0
+          ? (avgWin / avgLossAbs)
+          : (avgWin > 0 ? Infinity : 0);
+
+        const pfDisplay = profitFactor === Infinity ? "∞" : profitFactor.toFixed(2);
+        const pfRingDisplay = profitFactor === Infinity
+          ? "∞"
+          : (profitFactor >= 100 ? `${Math.round(profitFactor)}` : profitFactor.toFixed(2));
+        const pfStatus = profitFactor === Infinity
+          ? "No losses yet"
+          : (profitFactor >= 2.0 ? "Strong positive edge"
+            : (profitFactor >= 1.5 ? "Good positive edge"
+              : (profitFactor >= 1.0 ? "Marginal edge" : "Negative edge")));
+        const pfColor = profitFactor >= 1.5
+          ? "var(--green)"
+          : (profitFactor >= 1.0 ? "var(--amber)" : "var(--red)");
+
+        const ringR = 27;
+        const ringC = 2 * Math.PI * ringR;
+        const ringPct = profitFactor === Infinity
+          ? 1
+          : (Math.max(0, Math.min(profitFactor, 4.0)) / 4.0) * 0.94;
+        const ringOffset = ringC * (1 - ringPct);
+        const ringStroke = profitFactor >= 1.5
+          ? "#26a69a"
+          : (profitFactor >= 1.0 ? "#f59e0b" : "#ef5350");
+
+        const ratioDisplay = payoffRatio === Infinity
+          ? "∞"
+          : (payoffRatio > 0 ? payoffRatio.toFixed(2) : "—");
+        const avgWinDisplay = winners.length > 0 ? `+${avgWin.toFixed(2)}%` : "—";
+        const avgLossDisplay = losers.length > 0 ? `${avgLoss.toFixed(2)}%` : "—";
+
+        const splitDenom = avgWin + avgLossAbs;
+        const winBarPct = splitDenom > 0 ? (avgWin / splitDenom) * 100 : 50;
+        const lossBarPct = 100 - winBarPct;
+
+        edgeEl.innerHTML = `
+          <div class="edge-tile edge-pf-tile">
+            <div style="min-width:0;">
+              <div class="edge-label">PROFIT FACTOR</div>
+              <div class="edge-pf-val" style="color:${pfColor};">${esc(pfDisplay)}</div>
+              <div class="edge-sub"><span style="color:${pfColor};font-weight:600;">${esc(pfStatus)}</span> · MTM (All Trades)</div>
+            </div>
+            <div class="edge-ring-wrap" aria-label="Profit Factor ${esc(pfDisplay)}">
+              <svg class="edge-ring-svg" viewBox="0 0 68 68" width="68" height="68" role="img">
+                <circle cx="34" cy="34" r="${ringR}" fill="none" stroke="#263042" stroke-width="6" />
+                <circle class="edge-ring-progress" cx="34" cy="34" r="${ringR}" fill="none"
+                  stroke="${ringStroke}" stroke-opacity="${ringPct > 0 ? "1" : "0"}" stroke-width="6" stroke-linecap="round"
+                  stroke-dasharray="${ringC.toFixed(2)}" stroke-dashoffset="${ringOffset.toFixed(2)}"
+                  transform="rotate(-90 34 34)" />
+                <text x="34" y="34" text-anchor="middle" dominant-baseline="central"
+                  fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                  font-size="${pfDisplay === "∞" ? "18" : (pfRingDisplay.length >= 5 ? "11.5" : "13")}" font-weight="800">${esc(pfRingDisplay)}</text>
+              </svg>
+            </div>
+          </div>
+          <div class="edge-tile">
+            <div class="edge-wl-top">
+              <div class="edge-label">AVG WIN / LOSS TRADE</div>
+              <span class="edge-ratio-pill">RATIO ${esc(ratioDisplay)}</span>
+            </div>
+            <div class="edge-wl-mid">
+              <span style="color:var(--green);">${esc(avgWinDisplay)}</span>
+              <span style="color:var(--red);">${esc(avgLossDisplay)}</span>
+            </div>
+            <div class="edge-split-bar" title="Avg Win ${esc(avgWinDisplay)} vs Avg Loss ${esc(avgLossDisplay)}">
+              <div class="edge-split-win" style="width:${winBarPct.toFixed(2)}%;"></div>
+              <div class="edge-split-loss" style="width:${lossBarPct.toFixed(2)}%;"></div>
+            </div>
+            <div class="edge-wl-cap">${winners.length} green · ${losers.length} red (Open + Closed MTM)</div>
+          </div>
+        `;
+      }
 
       if (typeof Chart === "undefined") return;
 
