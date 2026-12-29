@@ -4,18 +4,6 @@
         "active": false,
         "reentered_today": false
     },
-    "NSE:ABB|1h": {
-        "symbol": "ABB",
-        "segment": "F&O",
-        "timeframe": "1h",
-        "first_alert_date": "2026-12-15",
-        "last_seen_date": "2026-12-15",
-        "days_in_zone": 1,
-        "active": false,
-        "reentered_today": false,
-        "resistance": 7527.75,
-        "support": 7265.0
-    },
     "NSE:GODREJCP|15m": {
         "symbol": "GODREJCP",
         "segment": "F&O",
@@ -83,9 +71,45 @@
         "first_alert_date": "2026-12-24",
         "last_seen_date": "2026-12-28",
         "days_in_zone": 2,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 1330.45,
         "support": 1277.0
+    },
+    "NSE:EICHERMOT|1h": {
+        "symbol": "EICHERMOT",
+        "segment": "F&O",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-29",
+        "last_seen_date": "2026-12-29",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 8511.5,
+        "support": 8265.0
+    },
+    "NSE:HDFCLIFE|15m": {
+        "symbol": "HDFCLIFE",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-29",
+        "last_seen_date": "2026-12-29",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 592.5,
+        "support": 580.55
+    },
+    "NSE:SUNPHARMA|15m": {
+        "symbol": "SUNPHARMA",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-29",
+        "last_seen_date": "2026-12-29",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 2172.7,
+        "support": 2126.85
     }
 }
