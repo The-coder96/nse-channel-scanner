@@ -296,6 +296,7 @@
     .b-short { background: var(--red-bg); color: var(--red); }
     .b-tf { background: var(--blue-bg); color: #93c5fd; }
     .b-t1 { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .b-t1-green { background: var(--green-bg); color: var(--green); border: 1px solid rgba(38, 166, 154, 0.35); }
     .b-purple { background: var(--purple-bg); color: var(--purple); }
     .b-neutral { background: rgba(255,255,255,0.07); color: var(--muted); }
     .pos { color: var(--green); }
@@ -481,6 +482,28 @@
     .radar-sym-btn:hover {
       color: #fff;
       text-decoration: underline;
+    }
+    .closed-sym-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: transparent;
+      border: none;
+      padding: 0;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .closed-sym-btn:hover {
+      color: #fff;
+      text-decoration: underline;
+    }
+    .closed-sym-cue {
+      font-size: 0.78rem;
+      opacity: 0.82;
     }
     .tc-foot .tv-link {
       font-size: 0.76rem;
@@ -1211,6 +1234,7 @@
     let ACTIVE_WS = "channel";
     let STATE = null;
     let LIVE_CHARTS = null;
+    const CLOSED_CHARTS_CACHE = new Map();
     let WD_STATE = null;
     let WD_WATCHLIST = [];
     let EQUITY_CHART = null;
@@ -1392,6 +1416,7 @@
 
     function updateModalHeader(ch, mode) {
       const isRadar = mode === "radar" || ch.mode === "radar";
+      const isClosed = mode === "closed" || ch.mode === "closed";
       document.getElementById("lcTitle").textContent = `NSE:${ch.symbol} · ${String(ch.timeframe || "").toUpperCase()}`;
 
       if (isRadar) {
@@ -1409,6 +1434,30 @@
           <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
           <span><i class="lc-dot" style="background:#3b82f6;"></i>CMP ${inr(ch.cmp)}</span>
           ${trigBuf > 0 ? `<span><i class="lc-dot" style="background:#94a3b8;"></i>Trig ±${trigBuf.toFixed(2)}% (${inr(ch.dn_trigger)} / ${inr(ch.up_trigger)})</span>` : ""}
+        `;
+      } else if (isClosed) {
+        const t1Px = ch.t1_price ?? ch.target1_price;
+        const activeSl = ch.trail_sl ?? ch.active_sl ?? ch.sl_price;
+        const reason = String(ch.exit_reason || "CLOSED").toUpperCase();
+        const reasonCls = reason === "TRAIL_SL" ? "b-long" : "b-short";
+        const hasTrail = Boolean(ch.t1_hit) || Math.abs(Number(activeSl) - Number(ch.sl_price)) > 0.01;
+        const pnlCls = clsSign(ch.return_pct);
+        const exitCol = Number(ch.return_pct) >= 0 ? "#26a69a" : "#ef5350";
+        document.getElementById("lcBadges").innerHTML = `
+          <span class="badge ${reasonCls}">${esc(reason)}</span>
+          ${ch.t1_hit ? `<span class="badge b-t1-green">HIT T1</span>` : ""}
+          <span class="badge b-neutral ${pnlCls}" style="font-family:var(--mono);">${pct(ch.return_pct)}</span>
+        `;
+        document.getElementById("lcMeta").textContent =
+          `Score ${Number(ch.score || 0).toFixed(1)}/100 · Entry ${inr(ch.entry_price)} · Exit ${inr(ch.exit_price)} · T1 ${inr(t1Px)} · ${hasTrail ? "Trail SL" : "SL"} ${inr(activeSl)} · ${ch.bars_held ?? ch.bars ?? 0} bars`;
+        document.getElementById("lcLegend").innerHTML = `
+          <span><i class="lc-dot" style="background:#ef5350;"></i>R ${inr(ch.resistance)}</span>
+          <span><i class="lc-dot" style="background:#26a69a;"></i>S ${inr(ch.support)}</span>
+          <span><i class="lc-dot" style="background:#3b82f6;"></i>Entry ${inr(ch.entry_price)}</span>
+          <span><i class="lc-dot" style="background:#26a69a;opacity:0.65;"></i>T1 ${inr(t1Px)}</span>
+          <span><i class="lc-dot" style="background:#ef5350;opacity:0.65;"></i>SL ${inr(ch.sl_price)}</span>
+          ${hasTrail ? `<span><i class="lc-dot" style="background:#f59e0b;"></i>Trail ${inr(activeSl)}</span>` : ""}
+          <span><i class="lc-dot" style="background:${exitCol};"></i>Exit ${inr(ch.exit_price)}</span>
         `;
       } else {
         const isLong = String(ch.direction || "UPSIDE").toUpperCase() === "UPSIDE";
@@ -1431,10 +1480,16 @@
         `;
       }
 
-      const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
-      document.getElementById("lcUpdated").textContent = upd
-        ? `${upd} · Scroll to zoom · Drag to pan`
-        : "Scroll to zoom · Drag to pan";
+      if (isClosed) {
+        document.getElementById("lcUpdated").textContent = ch.frozen
+          ? "Frozen Snapshot · Exit Day EOD · Scroll to zoom · Drag to pan"
+          : "Updating until 3:30 PM IST · Scroll to zoom · Drag to pan";
+      } else {
+        const upd = LIVE_CHARTS && LIVE_CHARTS.updated_ist ? `Synced: ${LIVE_CHARTS.updated_ist}` : "";
+        document.getElementById("lcUpdated").textContent = upd
+          ? `${upd} · Scroll to zoom · Drag to pan`
+          : "Scroll to zoom · Drag to pan";
+      }
     }
 
     function openLiveChartModal(key, tvUrl, mode = "trade") {
@@ -1455,6 +1510,55 @@
       LC.hoverY = -1;
 
       updateModalHeader(ch, mode);
+      document.getElementById("lcTvLink").href = LC.tvUrl;
+
+      document.getElementById("lcBackdrop").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      resetLiveChartView();
+      requestAnimationFrame(drawLiveChart);
+    }
+
+    async function openClosedChartModal(tradeId, chartFile, chartFrozen, tvUrl) {
+      const fallbackUrl = tvUrl || "https://in.tradingview.com/";
+      if (!chartFile) {
+        window.open(fallbackUrl, "_blank", "noopener");
+        return;
+      }
+
+      let ch = CLOSED_CHARTS_CACHE.get(chartFile) || null;
+      if (!ch) {
+        try {
+          const url = chartFrozen ? chartFile : `${chartFile}?t=${Date.now()}`;
+          const res = await fetch(url, { cache: chartFrozen ? "default" : "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const parsed = await res.json();
+          if (!parsed || !Array.isArray(parsed.candles) || parsed.candles.length < 2) {
+            throw new Error("Invalid closed chart snapshot");
+          }
+          parsed.target1_price = parsed.target1_price ?? parsed.t1_price;
+          parsed.active_sl = parsed.active_sl ?? parsed.trail_sl ?? parsed.sl_price;
+          ch = parsed;
+          if (ch.frozen) {
+            CLOSED_CHARTS_CACHE.set(chartFile, ch);
+          }
+        } catch (err) {
+          console.warn("Closed chart fallback to TradingView:", err);
+          window.open(fallbackUrl, "_blank", "noopener");
+          return;
+        }
+      }
+
+      LC.open = true;
+      LC.mode = "closed";
+      LC.key = tradeId || ch.trade_id || ch.trade_key;
+      LC.chart = ch;
+      LC.rightPad = 8;
+      LC.tvUrl = tvUrl || ch.tv_url || `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(ch.symbol)}`;
+      LC.hoverIdx = -1;
+      LC.hoverX = -1;
+      LC.hoverY = -1;
+
+      updateModalHeader(ch, "closed");
       document.getElementById("lcTvLink").href = LC.tvUrl;
 
       document.getElementById("lcBackdrop").classList.remove("hidden");
@@ -1518,6 +1622,7 @@
       const H = rect.height;
       const ch = LC.chart;
       const isRadar = LC.mode === "radar" || ch.mode === "radar";
+      const isClosed = LC.mode === "closed" || ch.mode === "closed";
       const candles = ch.candles || [];
       if (candles.length < 2) {
         ctx.fillStyle = "#0d1118";
@@ -1555,7 +1660,17 @@
       const i0 = Math.max(0, Math.floor(vStart));
       const i1 = Math.min(n - 1, Math.ceil(vEnd));
 
-      // Locate box start & entry candle indices
+      const findBarIdxByUnix = (targetUnix) => {
+        if (!targetUnix) return -1;
+        let matched = 0;
+        for (let i = 0; i < n; i++) {
+          if (candles[i][0] <= targetUnix) matched = i;
+          else break;
+        }
+        return matched;
+      };
+
+      // Locate box start, entry, T1 hit, and exit candle indices
       let boxStartIdx = 0;
       if (ch.box_start_unix) {
         for (let i = 0; i < n; i++) {
@@ -1575,6 +1690,18 @@
         }
       }
 
+      let exitIdx = -1;
+      if (isClosed) {
+        const parsedExit = ch.exit_unix || (ch.exit_ts ? Math.floor(Date.parse(ch.exit_ts) / 1000) : 0);
+        exitIdx = parsedExit ? findBarIdxByUnix(parsedExit) : (n - 1);
+      }
+
+      let t1Idx = -1;
+      if (isClosed && ch.t1_hit) {
+        const parsedT1 = ch.t1_hit_unix || (ch.t1_hit_ts ? Math.floor(Date.parse(ch.t1_hit_ts) / 1000) : 0);
+        if (parsedT1) t1Idx = findBarIdxByUnix(parsedT1);
+      }
+
       // Compute Y range across visible candles + key levels
       let pMin = Infinity;
       let pMax = -Infinity;
@@ -1587,7 +1714,9 @@
       }
       const keyLevels = isRadar
         ? [ch.resistance, ch.support, ch.cmp, ch.up_trigger, ch.dn_trigger]
-        : [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price, ch.active_sl, ch.cmp];
+        : (isClosed
+          ? [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price ?? ch.t1_price, ch.active_sl ?? ch.trail_sl, ch.exit_price]
+          : [ch.resistance, ch.support, ch.entry_price, ch.sl_price, ch.target1_price, ch.active_sl, ch.cmp]);
       keyLevels.forEach((lv) => {
         if (lv !== null && lv !== undefined && !Number.isNaN(Number(lv)) && Number(lv) > 0) {
           const val = Number(lv);
@@ -1807,17 +1936,20 @@
         }
       }
 
-      // Live CMP dotted line across full chart
-      const yCmp = yOf(ch.cmp);
+      // Live CMP dotted line (or EXIT dashed/dotted line for closed snapshots)
+      const refLinePx = isClosed ? ch.exit_price : ch.cmp;
+      const yRefLine = yOf(refLinePx);
       ctx.save();
-      ctx.setLineDash([2, 3]);
+      ctx.setLineDash(isClosed ? [4, 3] : [2, 3]);
       ctx.strokeStyle = isRadar
         ? "rgba(96, 165, 250, 0.8)"
-        : (Number(ch.return_pct) >= 0 ? "rgba(38, 166, 154, 0.75)" : "rgba(239, 83, 80, 0.75)");
-      ctx.lineWidth = 1.2;
+        : (Number(ch.return_pct) >= 0
+          ? (isClosed ? "rgba(38, 166, 154, 0.92)" : "rgba(38, 166, 154, 0.75)")
+          : (isClosed ? "rgba(239, 83, 80, 0.92)" : "rgba(239, 83, 80, 0.75)"));
+      ctx.lineWidth = isClosed ? 1.6 : 1.2;
       ctx.beginPath();
-      ctx.moveTo(padL, yCmp);
-      ctx.lineTo(padL + plotW, yCmp);
+      ctx.moveTo(padL, yRefLine);
+      ctx.lineTo(padL + plotW, yRefLine);
       ctx.stroke();
       ctx.restore();
 
@@ -1848,7 +1980,7 @@
         ctx.fillRect(cx - bodyW / 2, top, bodyW, bh);
       }
 
-      // 4. Entry Breakout Triangle Marker (Open Trades Only)
+      // 4. Entry Breakout Triangle Marker (Open & Closed Trades)
       if (!isRadar && entryIdx >= i0 && entryIdx <= i1) {
         const ex = xOf(entryIdx);
         ctx.beginPath();
@@ -1870,6 +2002,89 @@
         ctx.strokeStyle = "#0d1118";
         ctx.lineWidth = 1.2;
         ctx.stroke();
+      }
+
+      // 4b. T1 HIT Marker (Closed Trades when t1_hit is true)
+      if (isClosed && ch.t1_hit && t1Idx >= i0 && t1Idx <= i1) {
+        const tx = xOf(t1Idx);
+        const t1Bar = candles[t1Idx];
+        const above = isLong;
+        const my = above ? Math.max(padT + 18, yOf(t1Bar[2]) - 10) : Math.min(priceBottom - 18, yOf(t1Bar[3]) + 10);
+
+        // Diamond marker
+        ctx.beginPath();
+        ctx.moveTo(tx, my - 5);
+        ctx.lineTo(tx + 5, my);
+        ctx.lineTo(tx, my + 5);
+        ctx.lineTo(tx - 5, my);
+        ctx.closePath();
+        ctx.fillStyle = "#26a69a";
+        ctx.fill();
+        ctx.strokeStyle = "#0d1118";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Compact T1 pill label
+        const lblW = 24;
+        const lblH = 14;
+        const lx = Math.max(padL + 2, Math.min(padL + plotW - lblW - 2, tx - lblW / 2));
+        const ly = above ? Math.max(padT + 2, my - 21) : Math.min(priceBottom - lblH - 2, my + 7);
+        ctx.fillStyle = "#0d9488";
+        drawRoundedRect(ctx, lx, ly, lblW, lblH, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#0d1118";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("T1", lx + lblW / 2, ly + lblH / 2 + 0.5);
+      }
+
+      // 4c. EXIT Marker (Closed Trades)
+      if (isClosed && exitIdx >= i0 && exitIdx <= i1) {
+        const ex = xOf(exitIdx);
+        const ey = yOf(ch.exit_price);
+        const isWin = Number(ch.return_pct) >= 0;
+        const exitColor = isWin ? "#26a69a" : "#ef5350";
+        const exitPillBg = isWin ? "#16a34a" : "#dc2626";
+
+        // Outer ringed circle at exact exit price on exit candle
+        ctx.beginPath();
+        ctx.arc(ex, ey, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = exitColor;
+        ctx.fill();
+        ctx.strokeStyle = "#0d1118";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        // Crisp EXIT pill positioned clear of candle body
+        const exitBar = candles[exitIdx];
+        const placeAbove = isWin ? false : true;
+        const lblW = 34;
+        const lblH = 14;
+        const lx = Math.max(padL + 2, Math.min(padL + plotW - lblW - 2, ex - lblW / 2));
+        const anchorY = placeAbove ? Math.min(ey, yOf(exitBar[2])) : Math.max(ey, yOf(exitBar[3]));
+        const ly = placeAbove
+          ? Math.max(padT + 2, anchorY - lblH - 7)
+          : Math.min(priceBottom - lblH - 2, anchorY + 7);
+        ctx.fillStyle = exitPillBg;
+        drawRoundedRect(ctx, lx, ly, lblW, lblH, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#0d1118";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("EXIT", lx + lblW / 2, ly + lblH / 2 + 0.5);
       }
 
       ctx.restore(); // end price clip
@@ -1903,14 +2118,24 @@
             { y: yOf(ch.support), text: `S ${fmtTagPx(ch.support)}`, bg: "#0d9488", fg: "#fff" },
             { y: yOf(ch.cmp), text: `CMP ${fmtTagPx(ch.cmp)}`, bg: "#2563eb", fg: "#fff" },
           ]
-        : [
-            { y: yOf(ch.sl_price), text: `SL ${fmtTagPx(ch.sl_price)}`, bg: "#dc2626", fg: "#fff" },
-            { y: yOf(ch.entry_price), text: `E ${fmtTagPx(ch.entry_price)}`, bg: "#2563eb", fg: "#fff" },
-            { y: yOf(ch.target1_price), text: `T1 ${fmtTagPx(ch.target1_price)}`, bg: "#0d9488", fg: "#fff" },
-            { y: yOf(ch.cmp), text: `CMP ${fmtTagPx(ch.cmp)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#e11d48", fg: "#fff" },
-          ];
+        : (isClosed
+          ? [
+              { y: yOf(ch.sl_price), text: `SL ${fmtTagPx(ch.sl_price)}`, bg: "#dc2626", fg: "#fff" },
+              { y: yOf(ch.entry_price), text: `E ${fmtTagPx(ch.entry_price)}`, bg: "#2563eb", fg: "#fff" },
+              { y: yOf(ch.target1_price ?? ch.t1_price), text: `T1 ${fmtTagPx(ch.target1_price ?? ch.t1_price)}`, bg: "#0d9488", fg: "#fff" },
+              { y: yOf(ch.exit_price), text: `EXIT ₹${fmtTagPx(ch.exit_price)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#dc2626", fg: "#fff" },
+            ]
+          : [
+              { y: yOf(ch.sl_price), text: `SL ${fmtTagPx(ch.sl_price)}`, bg: "#dc2626", fg: "#fff" },
+              { y: yOf(ch.entry_price), text: `E ${fmtTagPx(ch.entry_price)}`, bg: "#2563eb", fg: "#fff" },
+              { y: yOf(ch.target1_price), text: `T1 ${fmtTagPx(ch.target1_price)}`, bg: "#0d9488", fg: "#fff" },
+              { y: yOf(ch.cmp), text: `CMP ${fmtTagPx(ch.cmp)}`, bg: Number(ch.return_pct) >= 0 ? "#16a34a" : "#e11d48", fg: "#fff" },
+            ]);
       if (!isRadar && (ch.t1_hit || Math.abs(Number(ch.active_sl) - Number(ch.sl_price)) > 0.01)) {
-        tags.push({ y: yOf(ch.active_sl), text: `TR ${fmtTagPx(ch.active_sl)}`, bg: "#d97706", fg: "#0b0f17" });
+        const skipDupExitTrail = isClosed && Math.abs(Number(ch.active_sl) - Number(ch.exit_price)) < 0.01;
+        if (!skipDupExitTrail) {
+          tags.push({ y: yOf(ch.active_sl), text: `TR ${fmtTagPx(ch.active_sl)}`, bg: "#d97706", fg: "#0b0f17" });
+        }
       }
       tags.forEach((t) => { t.dy = Math.max(padT + 9, Math.min(priceBottom - 9, t.y)); });
       tags.sort((a, b) => a.dy - b.dy);
@@ -1926,7 +2151,6 @@
         }
       }
 
-      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       tags.forEach((t) => {
@@ -1937,7 +2161,12 @@
         drawRoundedRect(ctx, px, t.dy - ph / 2, pw, ph, 4);
         ctx.fill();
         ctx.fillStyle = t.fg;
-        ctx.fillText(t.text, px + 5, t.dy + 0.5);
+        ctx.font = t.text.length >= 12
+          ? "bold 8.5px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : (t.text.length >= 10
+            ? "bold 9.2px ui-monospace, SFMono-Regular, Menlo, monospace"
+            : "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace");
+        ctx.fillText(t.text, px + 4, t.dy + 0.5);
       });
 
       // 7. Interactive Crosshair
@@ -2631,17 +2860,20 @@
       tbody.innerHTML = filtered.map((t) => {
         const sideCls = t.side_label === "LONG" ? "b-long" : "b-short";
         const reasonCls = t.exit_reason === "TRAIL_SL" ? "b-long" : "b-short";
-        const t1Later = (!t.t1_hit && t.hit_t1_in_2w)
-          ? ` <span class="badge b-t1" title="Cleared Target 1 within 14 days after stop-out">⚡ Hit T1 in 2W</span>`
-          : "";
+        const hitT1 = Boolean(t.t1_hit) || t.exit_reason === "TRAIL_SL";
+        const t1Badge = hitT1
+          ? ` <span class="badge b-t1-green" title="Hit Target 1 during the trade">HIT T1</span>`
+          : (t.hit_t1_in_2w
+            ? ` <span class="badge b-t1" title="Cleared Target 1 within 14 days after stop-out">⚡ Hit T1 in 2W</span>`
+            : "");
+
+        const symCell = t.chart_file
+          ? `<button class="closed-sym-btn" type="button" data-trade-id="${esc(t.trade_id)}" data-chart-file="${esc(t.chart_file)}" data-chart-frozen="${t.chart_frozen ? "1" : "0"}" data-tv-url="${esc(t.tv_url)}" title="Open ${t.chart_frozen ? "frozen exit-day" : "intraday"} trade chart">${esc(t.symbol)} <span class="closed-sym-cue" aria-hidden="true">📈</span></button>`
+          : `<a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">${esc(t.symbol)} <span style="color:#60a5fa;">↗</span></a>`;
 
         return `
           <tr>
-            <td>
-              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">
-                ${esc(t.symbol)} <span style="color:#60a5fa;">↗</span>
-              </a>
-            </td>
+            <td>${symCell}</td>
             <td>
               <span class="badge b-tf">${esc((t.timeframe || "").toUpperCase())}</span>
               <span class="badge ${sideCls}">${esc(t.side_label)}</span>
@@ -2649,7 +2881,7 @@
             <td class="mono">${inr(t.entry_price)} → ${inr(t.exit_price)}</td>
             <td class="mono ${clsSign(t.return_pct)}"><strong>${pct(t.return_pct)}</strong></td>
             <td class="mono pos">+${Number(t.peak_pct || 0).toFixed(2)}%</td>
-            <td class="mono">+${Number(t.peak_2w_pct || 0).toFixed(2)}%${t1Later}</td>
+            <td class="mono">+${Number(t.peak_2w_pct || 0).toFixed(2)}%${t1Badge}</td>
             <td><span class="badge ${reasonCls}">${esc(t.exit_reason || "CLOSED")}</span></td>
             <td class="mono">${t.bars_held}</td>
             <td class="mono" style="color:var(--muted);font-size:0.82rem;">${esc(shortDate(t.exit_ts))}</td>
@@ -2686,8 +2918,8 @@
         renderClosedTrades();
         applyTabVisibility();
 
-        // Keep an open Live Chart modal synced in-place on 5-minute refresh
-        if (LC.open && LC.key && LIVE_CHARTS) {
+        // Keep an open Live Chart modal synced in-place on 5-minute refresh (never overwrite closed snapshots)
+        if (LC.open && LC.key && LC.mode !== "closed" && LIVE_CHARTS) {
           const store = LC.mode === "radar" ? LIVE_CHARTS.radar_charts : LIVE_CHARTS.charts;
           if (store && store[LC.key]) {
             LC.chart = store[LC.key];
@@ -3122,6 +3354,16 @@
       const btn = e.target.closest(".radar-sym-btn");
       if (!btn) return;
       openLiveChartModal(btn.dataset.radarKey, btn.dataset.tvUrl, "radar");
+    });
+    document.getElementById("closedBody").addEventListener("click", (e) => {
+      const btn = e.target.closest(".closed-sym-btn");
+      if (!btn) return;
+      openClosedChartModal(
+        btn.dataset.tradeId,
+        btn.dataset.chartFile,
+        btn.dataset.chartFrozen === "1",
+        btn.dataset.tvUrl
+      );
     });
     wireLiveChartInteractions();
 

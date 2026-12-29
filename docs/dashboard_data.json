@@ -650,7 +650,9 @@
       "peak_2w_date": "2026-12-18",
       "track_2w_status": "DONE",
       "hit_t1_in_2w": true,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ANYKAA&interval=60"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ANYKAA&interval=60",
+      "chart_file": "./closed_charts/NYKAA_1H_20261208_0915.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "PAYTM|15m|20261218_1500",
@@ -699,7 +701,9 @@
       "peak_2w_date": "2026-12-21",
       "track_2w_status": "TRACKING",
       "hit_t1_in_2w": false,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3APAYTM&interval=15"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3APAYTM&interval=15",
+      "chart_file": "./closed_charts/PAYTM_15M_20261218_1500.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "BSE|1h|20261217_0915",
@@ -748,7 +752,9 @@
       "peak_2w_date": "2026-12-17",
       "track_2w_status": "TRACKING",
       "hit_t1_in_2w": false,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABSE&interval=60"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABSE&interval=60",
+      "chart_file": "./closed_charts/BSE_1H_20261217_0915.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "DABUR|15m|20261217_0915",
@@ -797,7 +803,9 @@
       "peak_2w_date": "2026-12-23",
       "track_2w_status": "TRACKING",
       "hit_t1_in_2w": true,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ADABUR&interval=15"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ADABUR&interval=15",
+      "chart_file": "./closed_charts/DABUR_15M_20261217_0915.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "ABB|15m|20261216_0915",
@@ -846,7 +854,9 @@
       "peak_2w_date": "2026-12-17",
       "track_2w_status": "TRACKING",
       "hit_t1_in_2w": true,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3AABB&interval=15"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3AABB&interval=15",
+      "chart_file": "./closed_charts/ABB_15M_20261216_0915.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "BDL|15m|20261209_0930",
@@ -895,7 +905,9 @@
       "peak_2w_date": "2026-12-10",
       "track_2w_status": "DONE",
       "hit_t1_in_2w": true,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABDL&interval=15"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABDL&interval=15",
+      "chart_file": "./closed_charts/BDL_15M_20261209_0930.json",
+      "chart_frozen": true
     },
     {
       "trade_id": "MARUTI|15m|20261208_0945",
@@ -944,7 +956,9 @@
       "peak_2w_date": "2026-12-15",
       "track_2w_status": "DONE",
       "hit_t1_in_2w": false,
-      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3AMARUTI&interval=15"
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3AMARUTI&interval=15",
+      "chart_file": "./closed_charts/MARUTI_15M_20261208_0945.json",
+      "chart_frozen": true
     }
   ]
 }
