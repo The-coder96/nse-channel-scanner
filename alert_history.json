@@ -4,30 +4,6 @@
         "active": false,
         "reentered_today": false
     },
-    "NSE:GODREJCP|15m": {
-        "symbol": "GODREJCP",
-        "segment": "F&O",
-        "timeframe": "15m",
-        "first_alert_date": "2026-12-16",
-        "last_seen_date": "2026-12-16",
-        "days_in_zone": 1,
-        "active": false,
-        "reentered_today": false,
-        "resistance": 906.8,
-        "support": 888.65
-    },
-    "NSE:BRITANNIA|15m": {
-        "symbol": "BRITANNIA",
-        "segment": "F&O",
-        "timeframe": "15m",
-        "first_alert_date": "2026-12-16",
-        "last_seen_date": "2026-12-16",
-        "days_in_zone": 1,
-        "active": false,
-        "reentered_today": false,
-        "resistance": 4949.95,
-        "support": 4853.9
-    },
     "NSE:ADANIENSOL|15m": {
         "symbol": "ADANIENSOL",
         "segment": "F&O",
@@ -81,12 +57,12 @@
         "segment": "F&O",
         "timeframe": "1h",
         "first_alert_date": "2026-12-29",
-        "last_seen_date": "2026-12-29",
-        "days_in_zone": 1,
+        "last_seen_date": "2026-12-30",
+        "days_in_zone": 2,
         "active": true,
         "reentered_today": false,
-        "resistance": 8511.5,
-        "support": 8265.0
+        "resistance": 8513.0,
+        "support": 8266.25
     },
     "NSE:SUNPHARMA|15m": {
         "symbol": "SUNPHARMA",
@@ -95,7 +71,7 @@
         "first_alert_date": "2026-12-29",
         "last_seen_date": "2026-12-29",
         "days_in_zone": 1,
-        "active": true,
+        "active": false,
         "reentered_today": false,
         "resistance": 2172.7,
         "support": 2126.85
@@ -103,5 +79,41 @@
     "_meta_protected_armed": {
         "BSE|1h|20261218_0915": "2026-12-18T14:45:00+05:30",
         "POLYCAB|1h|20261222_1215": "2026-12-28T10:00:00+05:30"
+    },
+    "NSE:MARICO|1h": {
+        "symbol": "MARICO",
+        "segment": "F&O",
+        "timeframe": "1h",
+        "first_alert_date": "2026-12-30",
+        "last_seen_date": "2026-12-30",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 962.7,
+        "support": 934.6
+    },
+    "NSE:HDFCLIFE|15m": {
+        "symbol": "HDFCLIFE",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-30",
+        "last_seen_date": "2026-12-30",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 594.75,
+        "support": 580.76
+    },
+    "NSE:MANKIND|15m": {
+        "symbol": "MANKIND",
+        "segment": "F&O",
+        "timeframe": "15m",
+        "first_alert_date": "2026-12-30",
+        "last_seen_date": "2026-12-30",
+        "days_in_zone": 1,
+        "active": true,
+        "reentered_today": false,
+        "resistance": 2854.2,
+        "support": 2805.95
     }
 }
