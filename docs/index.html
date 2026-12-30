@@ -252,9 +252,16 @@
     .kpi-sub { font-size: 0.82rem; color: var(--muted); }
 
     /* Tabs */
+    .tabs-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
     .tabs {
       display: flex; flex-wrap: wrap; gap: 10px;
-      margin-bottom: 22px;
     }
     .tab-btn {
       background: var(--surface); border: 1px solid var(--border);
@@ -268,6 +275,34 @@
       font-family: var(--mono); font-size: 0.78rem;
       background: rgba(255,255,255,0.08); padding: 1px 7px;
       border-radius: 999px; margin-left: 6px;
+    }
+    .tf-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      flex-shrink: 0;
+    }
+    .tf-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      border-radius: 7px;
+      padding: 6px 13px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 0.15s;
+      white-space: nowrap;
+    }
+    .tf-btn:hover { color: var(--text); }
+    .tf-btn.active {
+      background: var(--blue-bg);
+      border-color: var(--blue);
+      color: #fff;
     }
 
     /* Section */
@@ -790,6 +825,14 @@
     .bk-tile {
       background: var(--surface-2); border: 1px solid var(--border);
       border-radius: 10px; padding: 14px 16px;
+      transition: opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .bk-tile.bk-active {
+      border-color: rgba(59, 130, 246, 0.72);
+      box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25) inset;
+    }
+    .bk-tile.bk-dimmed {
+      opacity: 0.45;
     }
     .bk-head { font-size: 0.78rem; color: var(--muted); font-weight: 700; text-transform: uppercase; }
     .bk-val { font-family: var(--mono); font-size: 1.3rem; font-weight: 800; margin: 5px 0; }
@@ -1025,12 +1068,19 @@
 
           <section class="kpi-grid" id="kpiGrid"></section>
 
-          <nav class="tabs" id="tabBar">
-            <button class="tab-btn active" data-tab="overview">Overview</button>
-            <button class="tab-btn" data-tab="open">Open Positions <span class="tab-count" id="cntOpen">0</span></button>
-            <button class="tab-btn" data-tab="radar">Active Radar <span class="tab-count" id="cntRadar">0</span></button>
-            <button class="tab-btn" data-tab="closed">Closed & Analytics <span class="tab-count" id="cntClosed">0</span></button>
-          </nav>
+          <div class="tabs-row">
+            <nav class="tabs" id="tabBar">
+              <button class="tab-btn active" data-tab="overview">Overview</button>
+              <button class="tab-btn" data-tab="open">Open Positions <span class="tab-count" id="cntOpen">0</span></button>
+              <button class="tab-btn" data-tab="radar">Active Radar <span class="tab-count" id="cntRadar">0</span></button>
+              <button class="tab-btn" data-tab="closed">Closed & Analytics <span class="tab-count" id="cntClosed">0</span></button>
+            </nav>
+            <div class="tf-toggle" id="tfToggle" role="group" aria-label="Timeframe filter">
+              <button class="tf-btn active" type="button" data-tf="ALL">All</button>
+              <button class="tf-btn" type="button" data-tf="1h">1H</button>
+              <button class="tf-btn" type="button" data-tf="15m">15M</button>
+            </div>
+          </div>
 
           <!-- OPEN POSITIONS -->
           <section class="section" id="secOpen">
@@ -1320,6 +1370,7 @@
     let WD_WATCHLIST = [];
     let EQUITY_CHART = null;
     let ACTIVE_TAB = "overview";
+    let GLOBAL_TF = "ALL";
     let WD_ACTIVE_TAB = "overview";
 
     const esc = (s) => {
@@ -2495,6 +2546,182 @@
     // ---------------------------------------------------------
     // WORKSPACE 1: CHANNEL BREAKOUTS
     // ---------------------------------------------------------
+    const round1 = (v) => Math.round(Number(v || 0) * 10) / 10;
+    const round2 = (v) => Math.round(Number(v || 0) * 100) / 100;
+
+    function computeGroupStatsJS(rows) {
+      const total = rows.length;
+      const closed = rows.filter((r) => r.status === "CLOSED");
+      const openRows = rows.filter((r) => r.status === "OPEN");
+
+      const t1Hits = rows.filter((r) => Boolean(r.t1_hit)).length;
+      const trailingWins = openRows.filter((r) => Boolean(r.t1_hit)).length;
+      const closedWins = closed.filter((r) => Boolean(r.t1_hit)).length;
+      const protectedExits = closed.filter(
+        (r) => !r.t1_hit && String(r.exit_reason || "").trim().toUpperCase() === "PROTECTED_SL"
+      ).length;
+      const losses = closed.filter(
+        (r) => !r.t1_hit && String(r.exit_reason || "").trim().toUpperCase() !== "PROTECTED_SL"
+      ).length;
+      const pending = openRows.length - trailingWins;
+      const resolved = t1Hits + losses;
+
+      const winRatePct = resolved > 0 ? round1((t1Hits / resolved) * 100.0) : null;
+      const closedResolved = closedWins + losses;
+      const closedWinRatePct = closedResolved > 0 ? round1((closedWins / closedResolved) * 100.0) : null;
+
+      const closedNet = round2(closed.reduce((acc, r) => acc + Number(r.return_pct || 0), 0));
+      const openNet = round2(openRows.reduce((acc, r) => acc + Number(r.return_pct || 0), 0));
+      const totalNet = round2(closedNet + openNet);
+      const avgRet = total > 0 ? round2(totalNet / total) : 0;
+
+      return {
+        total,
+        closed: closed.length,
+        open: openRows.length,
+        wins: t1Hits,
+        trailing_wins: trailingWins,
+        closed_wins: closedWins,
+        losses,
+        protected_exits: protectedExits,
+        pending,
+        resolved,
+        win_rate_pct: winRatePct,
+        closed_win_rate_pct: closedWinRatePct,
+        t1_hits: t1Hits,
+        closed_net_pct: closedNet,
+        open_net_pct: openNet,
+        net_mtm_pct: totalNet,
+        avg_ret_pct: avgRet,
+      };
+    }
+
+    function getViewData() {
+      if (!STATE) return null;
+      if (GLOBAL_TF === "ALL") return STATE;
+
+      const tfMatch = (item) => String(item && item.timeframe || "").toLowerCase() === GLOBAL_TF;
+      const openTrades = (STATE.open_trades || []).filter(tfMatch);
+      const closedTrades = (STATE.closed_trades || []).filter(tfMatch);
+      const radarItems = (STATE.radar || []).filter(tfMatch);
+      const allRows = [...openTrades, ...closedTrades];
+
+      const overall = computeGroupStatsJS(allRows);
+      const t1Rate = overall.total > 0 ? round1((overall.t1_hits / overall.total) * 100.0) : 0;
+      const openNetMtm = overall.open_net_pct;
+
+      const summary = {
+        total_trades: overall.total,
+        open_count: openTrades.length,
+        open_green_count: openTrades.filter((t) => Number(t.return_pct || 0) > 0).length,
+        closed_count: closedTrades.length,
+        closed_wins: overall.closed_wins,
+        closed_losses: overall.losses,
+        closed_win_rate_pct: overall.closed_win_rate_pct,
+        strategy_wins: overall.wins,
+        strategy_trailing_wins: overall.trailing_wins,
+        strategy_losses: overall.losses,
+        protected_exits: overall.protected_exits,
+        strategy_pending: overall.pending,
+        strategy_resolved: overall.resolved,
+        strategy_win_rate_pct: overall.win_rate_pct,
+        closed_net_return_pct: overall.closed_net_pct,
+        closed_avg_return_pct: closedTrades.length > 0 ? round2(overall.closed_net_pct / closedTrades.length) : 0,
+        open_net_mtm_pct: openNetMtm,
+        all_net_mtm_pct: overall.net_mtm_pct,
+        t1_hit_count: overall.t1_hits,
+        t1_hit_rate_pct: t1Rate,
+        radar_count: radarItems.length,
+        radar_1h_count: radarItems.filter((r) => String(r.timeframe || "").toLowerCase() === "1h").length,
+        radar_15m_count: radarItems.filter((r) => String(r.timeframe || "").toLowerCase() === "15m").length,
+        stopped_then_t1_2w_count: closedTrades.filter((t) => !t.t1_hit && Boolean(t.hit_t1_in_2w)).length,
+      };
+
+      // Rebuild chronological Equity Curve strictly from filtered trades
+      const closedWithIdx = closedTrades.map((t, idx) => ({ t, idx }));
+      closedWithIdx.sort((a, b) => {
+        const ka = String(a.t.exit_ts || a.t.entry_ts || "");
+        const kb = String(b.t.exit_ts || b.t.entry_ts || "");
+        return ka === kb ? (a.idx - b.idx) : ka.localeCompare(kb);
+      });
+      const equityCurve = [{ label: "Start", cum_pct: 0.0, trade_pct: 0.0, symbol: "", type: "start" }];
+      let running = 0.0;
+      closedWithIdx.forEach(({ t }) => {
+        const ret = Number(t.return_pct || 0);
+        running = round2(running + ret);
+        const dtLbl = String(t.exit_ts || t.entry_ts || "").slice(5, 10);
+        equityCurve.push({
+          label: `${t.symbol} (${dtLbl})`,
+          cum_pct: running,
+          trade_pct: ret,
+          symbol: t.symbol,
+          timeframe: t.timeframe,
+          side: t.side_label,
+          type: "closed",
+        });
+      });
+      if (openTrades.length > 0) {
+        equityCurve.push({
+          label: `Live (+${openTrades.length} Open)`,
+          cum_pct: round2(running + openNetMtm),
+          trade_pct: openNetMtm,
+          symbol: "OPEN MTM",
+          type: "open_mtm",
+        });
+      }
+
+      // Preserve 1H SWING & 15M INTRADAY tiles from baseline for side-by-side comparison;
+      // recompute LONG (UPSIDE) & SHORT (DOWNSIDE) purely from filtered trades.
+      const baseTf = (STATE.breakdowns && STATE.breakdowns.by_timeframe) || {};
+      const breakdowns = {
+        by_timeframe: {
+          "1h": baseTf["1h"],
+          "15m": baseTf["15m"],
+        },
+        by_direction: {
+          UPSIDE: computeGroupStatsJS(allRows.filter((t) => String(t.direction || "").toUpperCase() === "UPSIDE")),
+          DOWNSIDE: computeGroupStatsJS(allRows.filter((t) => String(t.direction || "").toUpperCase() === "DOWNSIDE")),
+        },
+      };
+
+      return {
+        meta: STATE.meta,
+        summary,
+        breakdowns,
+        equity_curve: equityCurve,
+        open_trades: openTrades,
+        radar: radarItems,
+        closed_trades: closedTrades,
+      };
+    }
+
+    function syncTfToggleUI() {
+      document.querySelectorAll("#tfToggle .tf-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tf === GLOBAL_TF);
+      });
+      const hideInnerTf = GLOBAL_TF !== "ALL";
+      const radarTfEl = document.getElementById("radarTf");
+      const closedTfEl = document.getElementById("closedTf");
+      if (radarTfEl) radarTfEl.classList.toggle("hidden", hideInnerTf);
+      if (closedTfEl) closedTfEl.classList.toggle("hidden", hideInnerTf);
+    }
+
+    function renderChannelView() {
+      syncTfToggleUI();
+      const view = getViewData();
+      if (!view) return;
+      document.getElementById("cntOpen").textContent = view.summary?.open_count ?? 0;
+      document.getElementById("cntRadar").textContent = view.summary?.radar_count ?? 0;
+      document.getElementById("cntClosed").textContent = view.summary?.closed_count ?? 0;
+      document.getElementById("sbCntChannel").textContent = STATE.summary?.open_count ?? 0;
+
+      renderKPIs(view.summary || {});
+      renderOpenTrades(view.open_trades || []);
+      renderRadar(view.radar || []);
+      renderAnalytics(view);
+      renderClosedTrades(view.closed_trades || []);
+    }
+
     function applyTabVisibility() {
       document.querySelectorAll("#tabBar .tab-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.tab === ACTIVE_TAB);
@@ -2502,10 +2729,11 @@
       document.getElementById("secOpen").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "open");
       document.getElementById("secRadar").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "radar");
       document.getElementById("secClosed").classList.toggle("hidden", ACTIVE_TAB !== "overview" && ACTIVE_TAB !== "closed");
-      if (STATE) {
-        renderOpenTrades(STATE.open_trades || []);
-        renderRadar();
-        renderClosedTrades();
+      const view = getViewData();
+      if (view) {
+        renderOpenTrades(view.open_trades || []);
+        renderRadar(view.radar || []);
+        renderClosedTrades(view.closed_trades || []);
       }
     }
 
@@ -2516,7 +2744,9 @@
       const stratResolved = s.strategy_resolved ?? (stratWins + stratLosses);
       const stratTrailing = s.strategy_trailing_wins ?? Math.max(0, stratWins - (s.closed_wins ?? 0));
       const stratPending = s.strategy_pending ?? Math.max(0, (s.open_count ?? 0) - stratTrailing);
-      const stratWr = s.strategy_win_rate_pct ?? (stratResolved > 0 ? (stratWins / stratResolved) * 100 : 0);
+      const stratWr = s.strategy_win_rate_pct !== undefined
+        ? s.strategy_win_rate_pct
+        : (stratResolved > 0 ? (stratWins / stratResolved) * 100 : null);
 
       const wrParts = [`${stratWins}W / ${stratLosses}L`];
       if (stratProt > 0) wrParts.push(`${stratProt} prot`);
@@ -2538,8 +2768,8 @@
         },
         {
           label: "Strategy Win Rate",
-          val: `${Number(stratWr || 0).toFixed(1)}%`,
-          cls: stratWr >= 40 ? "pos" : (stratResolved > 0 ? "neg" : ""),
+          val: stratWr === null ? "—" : `${Number(stratWr).toFixed(1)}%`,
+          cls: stratWr === null ? "" : (stratWr >= 40 ? "pos" : (stratResolved > 0 ? "neg" : "")),
           sub: wrParts.join(" · "),
         },
         {
@@ -2581,7 +2811,8 @@
         if (titleEl) titleEl.textContent = "📌 Open F&O Positions (Live SL & Target Tracker)";
         if (viewAllBtn) viewAllBtn.classList.add("hidden");
         if (controlsEl) controlsEl.classList.add("hidden");
-        el.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">No open F&O positions right now. Confirmed breakouts will appear here automatically on the next 15-minute Watchdog sync.</div>`;
+        const tfLbl = GLOBAL_TF === "ALL" ? "" : ` (${GLOBAL_TF.toUpperCase()})`;
+        el.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">No open F&O${tfLbl} positions right now. Confirmed breakouts will appear here automatically on the next 15-minute Watchdog sync.</div>`;
         return;
       }
 
@@ -2747,8 +2978,10 @@
       }).join("");
     }
 
-    function renderRadar() {
-      const items = (STATE && STATE.radar) ? STATE.radar : [];
+    function renderRadar(radarItemsArg) {
+      const items = Array.isArray(radarItemsArg)
+        ? radarItemsArg
+        : ((getViewData() && getViewData().radar) ? getViewData().radar : []);
       const isOverview = ACTIVE_TAB === "overview";
       const titleEl = document.getElementById("radarSecTitle");
       const viewAllBtn = document.getElementById("radarViewAllBtn");
@@ -2772,7 +3005,7 @@
         filtered = [...items].sort((a, b) => a.nearest_edge_pct - b.nearest_edge_pct).slice(0, 3);
       } else {
         const q = document.getElementById("radarSearch").value.trim().toUpperCase();
-        const tf = document.getElementById("radarTf").value;
+        const tf = GLOBAL_TF === "ALL" ? document.getElementById("radarTf").value : "ALL";
         const sortBy = document.getElementById("radarSort").value;
 
         filtered = items.filter((r) => {
@@ -2834,29 +3067,35 @@
       const dr = b.by_direction || {};
 
       const tiles = [
-        { title: "1H Swing", obj: tf["1h"] },
-        { title: "15m Intraday", obj: tf["15m"] },
-        { title: "Long (Upside)", obj: dr["UPSIDE"] },
-        { title: "Short (Downside)", obj: dr["DOWNSIDE"] },
+        { title: "1H Swing", obj: tf["1h"], tfKey: "1h" },
+        { title: "15m Intraday", obj: tf["15m"], tfKey: "15m" },
+        { title: "Long (Upside)", obj: dr["UPSIDE"], tfKey: null },
+        { title: "Short (Downside)", obj: dr["DOWNSIDE"], tfKey: null },
       ];
       document.getElementById("breakdownGrid").innerHTML = tiles.map((item) => {
-        const o = item.obj || { total: 0, open: 0, closed: 0, wins: 0, losses: 0, t1_hits: 0, net_mtm_pct: 0, closed_net_pct: 0 };
+        const o = item.obj || { total: 0, open: 0, closed: 0, wins: 0, losses: 0, t1_hits: 0, net_mtm_pct: 0, closed_net_pct: 0, win_rate_pct: null };
         const gWins = o.t1_hits ?? o.wins ?? 0;
         const gLosses = o.losses ?? 0;
         const gRes = o.resolved ?? (gWins + gLosses);
         const gWr = o.resolved !== undefined
-          ? Number(o.win_rate_pct || 0)
-          : (gRes > 0 ? (gWins / gRes) * 100 : 0);
-        const wrCls = gWr >= 40 ? "pos" : (gRes > 0 ? "neg" : "");
+          ? o.win_rate_pct
+          : (gRes > 0 ? (gWins / gRes) * 100 : null);
+        const wrCls = gWr === null ? "" : (gWr >= 40 ? "pos" : (gRes > 0 ? "neg" : ""));
+        const wrTxt = gWr === null ? "—" : `${Number(gWr).toFixed(1)}%`;
 
         const gProt = o.protected_exits ?? 0;
         const protPart = gProt > 0 ? ` · ${gProt} prot` : "";
 
+        let stateCls = "";
+        if (GLOBAL_TF !== "ALL" && item.tfKey) {
+          stateCls = item.tfKey === GLOBAL_TF ? "bk-active" : "bk-dimmed";
+        }
+
         return `
-          <div class="bk-tile">
+          <div class="bk-tile ${stateCls}">
             <div class="bk-head">${esc(item.title)}</div>
             <div class="bk-val ${clsSign(o.net_mtm_pct)}">${pct(o.net_mtm_pct)}</div>
-            <div class="bk-meta">WR: <strong class="mono ${wrCls}">${gWr.toFixed(1)}%</strong> (${gWins}W / ${gLosses}L)${protPart} · ${o.open} open</div>
+            <div class="bk-meta">WR: <strong class="mono ${wrCls}">${wrTxt}</strong> (${gWins}W / ${gLosses}L)${protPart} · ${o.open} open</div>
             <div class="bk-meta">Realized: <span class="mono ${clsSign(o.closed_net_pct)}">${pct(o.closed_net_pct)}</span></div>
           </div>
         `;
@@ -2986,64 +3225,75 @@
         p.type === "open_mtm" ? "#f59e0b" : (p.cum_pct >= 0 ? "#26a69a" : "#ef5350")
       );
 
-      if (EQUITY_CHART) EQUITY_CHART.destroy();
-      const ctx = document.getElementById("equityChart").getContext("2d");
-      EQUITY_CHART = new Chart(ctx, {
-        type: "line",
-        data: {
-          labels,
-          datasets: [{
-            label: "Cumulative Return (%)",
-            data: values,
-            borderColor: "#3b82f6",
-            backgroundColor: "rgba(59, 130, 246, 0.12)",
-            fill: true,
-            tension: 0.25,
-            pointRadius: 4.5,
-            pointHoverRadius: 6,
-            pointBackgroundColor: ptColors,
-            pointBorderColor: "#0f131a",
-            pointBorderWidth: 1.5,
-          }],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: "#1c2331",
-              borderColor: "#263042",
-              borderWidth: 1,
-              callbacks: {
-                label: (ctx) => {
-                  const pt = curve[ctx.dataIndex];
-                  const delta = pt && pt.type !== "start" ? ` (Trade: ${pct(pt.trade_pct)})` : "";
-                  return `Cumulative: ${pct(ctx.parsed.y)}${delta}`;
+      if (EQUITY_CHART) {
+        EQUITY_CHART.$curve = curve;
+        EQUITY_CHART.data.labels = labels;
+        EQUITY_CHART.data.datasets[0].data = values;
+        EQUITY_CHART.data.datasets[0].pointBackgroundColor = ptColors;
+        EQUITY_CHART.update("none");
+      } else {
+        const ctx = document.getElementById("equityChart").getContext("2d");
+        EQUITY_CHART = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels,
+            datasets: [{
+              label: "Cumulative Return (%)",
+              data: values,
+              borderColor: "#3b82f6",
+              backgroundColor: "rgba(59, 130, 246, 0.12)",
+              fill: true,
+              tension: 0.25,
+              pointRadius: 4.5,
+              pointHoverRadius: 6,
+              pointBackgroundColor: ptColors,
+              pointBorderColor: "#0f131a",
+              pointBorderWidth: 1.5,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                backgroundColor: "#1c2331",
+                borderColor: "#263042",
+                borderWidth: 1,
+                callbacks: {
+                  label: (ctx) => {
+                    const activeCurve = (ctx.chart && ctx.chart.$curve) || curve;
+                    const pt = activeCurve[ctx.dataIndex];
+                    const delta = pt && pt.type !== "start" ? ` (Trade: ${pct(pt.trade_pct)})` : "";
+                    return `Cumulative: ${pct(ctx.parsed.y)}${delta}`;
+                  },
                 },
               },
             },
-          },
-          scales: {
-            x: {
-              ticks: { color: "#8b98b0", font: { size: 12 } },
-              grid: { color: "rgba(38, 48, 66, 0.35)" },
-            },
-            y: {
-              ticks: {
-                color: "#8b98b0",
-                font: { size: 12 },
-                callback: (v) => `${v}%`,
+            scales: {
+              x: {
+                ticks: { color: "#8b98b0", font: { size: 12 } },
+                grid: { color: "rgba(38, 48, 66, 0.35)" },
               },
-              grid: { color: "rgba(38, 48, 66, 0.45)" },
+              y: {
+                ticks: {
+                  color: "#8b98b0",
+                  font: { size: 12 },
+                  callback: (v) => `${v}%`,
+                },
+                grid: { color: "rgba(38, 48, 66, 0.45)" },
+              },
             },
           },
-        },
-      });
+        });
+        EQUITY_CHART.$curve = curve;
+      }
     }
 
-    function renderClosedTrades() {
-      const items = (STATE && STATE.closed_trades) ? STATE.closed_trades : [];
+    function renderClosedTrades(closedItemsArg) {
+      const items = Array.isArray(closedItemsArg)
+        ? closedItemsArg
+        : ((getViewData() && getViewData().closed_trades) ? getViewData().closed_trades : []);
       const isOverview = ACTIVE_TAB === "overview";
       const viewAllBtn = document.getElementById("closedViewAllBtn");
       const controlsEl = document.getElementById("closedControls");
@@ -3063,7 +3313,7 @@
           .slice(0, 3);
       } else {
         const q = document.getElementById("closedSearch").value.trim().toUpperCase();
-        const tf = document.getElementById("closedTf").value;
+        const tf = GLOBAL_TF === "ALL" ? document.getElementById("closedTf").value : "ALL";
         const side = document.getElementById("closedSide").value;
         const reason = document.getElementById("closedReason").value;
 
@@ -3135,15 +3385,7 @@
         document.getElementById("syncWatchdog").textContent = STATE.meta?.last_watchdog_sync_ist || "Pending";
         document.getElementById("syncScanner").textContent = STATE.meta?.last_scanner_sync_ist || "Pending";
         updateLiveSessionPill();
-        document.getElementById("cntOpen").textContent = STATE.summary?.open_count ?? 0;
-        document.getElementById("cntRadar").textContent = STATE.summary?.radar_count ?? 0;
-        document.getElementById("cntClosed").textContent = STATE.summary?.closed_count ?? 0;
-        document.getElementById("sbCntChannel").textContent = STATE.summary?.open_count ?? 0;
-
-        renderKPIs(STATE.summary || {});
-        renderRadar();
-        renderAnalytics(STATE);
-        renderClosedTrades();
+        renderChannelView();
         applyTabVisibility();
 
         // Keep an open Live Chart modal synced in-place on 5-minute refresh (never overwrite closed snapshots)
@@ -3570,9 +3812,19 @@
       if (head) head.scrollIntoView({ behavior: "smooth", block: "start" });
     });
 
+    document.querySelectorAll("#tfToggle .tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextTf = btn.dataset.tf || "ALL";
+        if (nextTf === GLOBAL_TF) return;
+        GLOBAL_TF = nextTf;
+        renderChannelView();
+      });
+    });
+
     ["openSide", "openPnl", "openSort"].forEach((id) => {
       document.getElementById(id).addEventListener("change", () => {
-        if (STATE) renderOpenTrades(STATE.open_trades || []);
+        const view = getViewData();
+        if (view) renderOpenTrades(view.open_trades || []);
       });
     });
 
@@ -3580,7 +3832,8 @@
       document.getElementById("openSide").value = "ALL";
       document.getElementById("openPnl").value = "ALL";
       document.getElementById("openSort").value = "default";
-      if (STATE) renderOpenTrades(STATE.open_trades || []);
+      const view = getViewData();
+      if (view) renderOpenTrades(view.open_trades || []);
     });
 
     // Event delegation for Live Chart buttons (Open Positions + Active Radar)
