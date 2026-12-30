@@ -88,18 +88,6 @@
         "resistance": 8511.5,
         "support": 8265.0
     },
-    "NSE:HDFCLIFE|15m": {
-        "symbol": "HDFCLIFE",
-        "segment": "F&O",
-        "timeframe": "15m",
-        "first_alert_date": "2026-12-29",
-        "last_seen_date": "2026-12-29",
-        "days_in_zone": 1,
-        "active": true,
-        "reentered_today": false,
-        "resistance": 592.5,
-        "support": 580.55
-    },
     "NSE:SUNPHARMA|15m": {
         "symbol": "SUNPHARMA",
         "segment": "F&O",
