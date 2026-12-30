@@ -99,5 +99,9 @@
         "reentered_today": false,
         "resistance": 2172.7,
         "support": 2126.85
+    },
+    "_meta_protected_armed": {
+        "BSE|1h|20261218_0915": "2026-12-18T14:45:00+05:30",
+        "POLYCAB|1h|20261222_1215": "2026-12-28T10:00:00+05:30"
     }
 }

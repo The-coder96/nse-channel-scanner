@@ -125,9 +125,10 @@ def _extract_live_cmp(candles_map, symbol, tf):
 def _compute_group_stats(rows):
     """
     Compute T1-based strategy performance stats for a group of trades.
-- Win: any trade (open trailing or closed) that cleared Target 1 (t1_hit == True)
-- Loss: any closed trade stopped out before Target 1 (STOPPED_SL)
-- Pending: open trades that have not hit T1 or SL yet (excluded from win-rate denominator)
+    - Win: any trade (open trailing or closed) that cleared Target 1 (t1_hit == True)
+    - Loss: any closed trade stopped out before Target 1 (STOPPED_SL)
+    - Protected (Neutral): closed trades exited via PROTECTED_SL (excluded from WR denominator)
+    - Pending: open trades that have not hit T1 or SL yet (excluded from win-rate denominator)
     """
     total = len(rows)
     closed = [r for r in rows if r["status"] == "CLOSED"]
@@ -136,12 +137,20 @@ def _compute_group_stats(rows):
     t1_hits = sum(1 for r in rows if r["t1_hit"])
     trailing_wins = sum(1 for r in open_rows if r["t1_hit"])
     closed_wins = sum(1 for r in closed if r["t1_hit"])
-    losses = sum(1 for r in closed if not r["t1_hit"])
+    protected_exits = sum(
+        1 for r in closed
+        if not r["t1_hit"] and str(r.get("exit_reason", "")).strip().upper() == "PROTECTED_SL"
+    )
+    losses = sum(
+        1 for r in closed
+        if not r["t1_hit"] and str(r.get("exit_reason", "")).strip().upper() != "PROTECTED_SL"
+    )
     pending = len(open_rows) - trailing_wins
     resolved = t1_hits + losses
 
     win_rate = round((t1_hits / resolved) * 100.0, 1) if resolved else 0.0
-    closed_win_rate = round((closed_wins / len(closed)) * 100.0, 1) if closed else 0.0
+    closed_resolved = closed_wins + losses
+    closed_win_rate = round((closed_wins / closed_resolved) * 100.0, 1) if closed_resolved else 0.0
 
     closed_net = round(sum(r["return_pct"] for r in closed), 2)
     open_net = round(sum(r["return_pct"] for r in open_rows), 2)
@@ -156,6 +165,7 @@ def _compute_group_stats(rows):
         "trailing_wins": trailing_wins,
         "closed_wins": closed_wins,
         "losses": losses,
+        "protected_exits": protected_exits,
         "pending": pending,
         "resolved": resolved,
         "win_rate_pct": win_rate,
@@ -742,6 +752,15 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
                     "exit_ts": (r.get("exit_ts") or "").strip(),
                     "exit_price": round(_safe_float(r.get("exit_price")), 2) if str(r.get("exit_price", "")).strip() else None,
                     "exit_reason": (r.get("exit_reason") or "").strip(),
+                    "sl_protected": bool(
+                        status == "OPEN"
+                        and not t1_hit
+                        and entry_px > 0
+                        and (
+                            (direction == "UPSIDE" and active_sl > entry_px)
+                            or (direction != "UPSIDE" and active_sl < entry_px)
+                        )
+                    ),
                     "return_pct": ret_pct,
                     "bars_held": _safe_int(r.get("bars_held")),
                     "status": status,
@@ -855,6 +874,7 @@ def export_dashboard_data(source="watchdog", candles_map=None, ist_now=None):
         "strategy_wins": overall["wins"],
         "strategy_trailing_wins": overall["trailing_wins"],
         "strategy_losses": overall["losses"],
+        "protected_exits": overall["protected_exits"],
         "strategy_pending": overall["pending"],
         "strategy_resolved": overall["resolved"],
         "strategy_win_rate_pct": overall["win_rate_pct"],

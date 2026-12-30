@@ -297,11 +297,13 @@
     .b-tf { background: var(--blue-bg); color: #93c5fd; }
     .b-t1 { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
     .b-t1-green { background: var(--green-bg); color: var(--green); border: 1px solid rgba(38, 166, 154, 0.35); }
+    .b-protected { background: rgba(56, 189, 248, 0.14); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
     .b-purple { background: var(--purple-bg); color: var(--purple); }
     .b-neutral { background: rgba(255,255,255,0.07); color: var(--muted); }
     .pos { color: var(--green); }
     .neg { color: var(--red); }
     .amber { color: var(--amber); }
+    .cyan { color: #38bdf8; }
 
     /* Open Trade Cards (2 wide cards per row) */
     .open-grid {
@@ -765,16 +767,16 @@
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.5; transform: scale(0.86); }
     }
-    .closed-table { font-size: 0.79rem; }
+    .closed-table { font-size: 0.77rem; }
     .closed-table th {
-      padding: 10px 7px;
-      font-size: 0.67rem;
+      padding: 10px 5.5px;
+      font-size: 0.66rem;
       letter-spacing: 0.02em;
     }
-    .closed-table td { padding: 10px 7px; }
+    .closed-table td { padding: 10px 5.5px; }
     .closed-table .badge {
-      font-size: 0.66rem;
-      padding: 2px 6px;
+      font-size: 0.65rem;
+      padding: 2px 5.5px;
       letter-spacing: 0.02em;
       white-space: nowrap;
     }
@@ -1139,6 +1141,7 @@
                 <select class="select" id="closedReason">
                   <option value="ALL">All Exits</option>
                   <option value="TRAIL_SL">TRAIL_SL (T1 Hit)</option>
+                  <option value="PROTECTED_SL">Protected SL</option>
                   <option value="STOPPED_SL">STOPPED_SL</option>
                 </select>
               </div>
@@ -1521,7 +1524,7 @@
         const t1Px = ch.t1_price ?? ch.target1_price;
         const activeSl = ch.trail_sl ?? ch.active_sl ?? ch.sl_price;
         const reason = String(ch.exit_reason || "CLOSED").toUpperCase();
-        const reasonCls = reason === "TRAIL_SL" ? "b-long" : "b-short";
+        const reasonCls = reason === "TRAIL_SL" ? "b-long" : (reason === "PROTECTED_SL" ? "b-protected" : "b-short");
         const hasTrail = Boolean(ch.t1_hit) || Math.abs(Number(activeSl) - Number(ch.sl_price)) > 0.01;
         const pnlCls = clsSign(ch.return_pct);
         const exitCol = Number(ch.return_pct) >= 0 ? "#26a69a" : "#ef5350";
@@ -2509,12 +2512,14 @@
     function renderKPIs(s) {
       const stratWins = s.strategy_wins ?? s.t1_hit_count ?? s.closed_wins ?? 0;
       const stratLosses = s.strategy_losses ?? s.closed_losses ?? 0;
+      const stratProt = s.protected_exits ?? 0;
       const stratResolved = s.strategy_resolved ?? (stratWins + stratLosses);
       const stratTrailing = s.strategy_trailing_wins ?? Math.max(0, stratWins - (s.closed_wins ?? 0));
       const stratPending = s.strategy_pending ?? Math.max(0, (s.open_count ?? 0) - stratTrailing);
       const stratWr = s.strategy_win_rate_pct ?? (stratResolved > 0 ? (stratWins / stratResolved) * 100 : 0);
 
       const wrParts = [`${stratWins}W / ${stratLosses}L`];
+      if (stratProt > 0) wrParts.push(`${stratProt} prot`);
       if (stratTrailing > 0) wrParts.push(`${stratTrailing} trail`);
       if (stratPending > 0) wrParts.push(`${stratPending} open`);
 
@@ -2649,19 +2654,26 @@
         const sideCls = isLong ? "b-long" : "b-short";
         const pnlCls = clsSign(t.return_pct);
         const dotColor = t.return_pct >= 0 ? "var(--green)" : "var(--red)";
+        const isProtected = Boolean(t.sl_protected) && !t.t1_hit;
         const t1Badge = t.t1_hit
           ? `<span class="badge b-t1">${esc(getT1BadgeText(t))}</span>`
-          : "";
+          : (isProtected
+            ? `<span class="badge b-protected" title="Reached 50% of T1 — Active SL locked above/below Entry">🛡️ SL PROTECTED (+0.5%)</span>`
+            : "");
         const slNote = t.t1_hit
           ? `<span class="pos">Locks ${pct(t.sl_locked_pct)}</span>`
-          : `Risk -${Number(t.sl_req_pct || 0).toFixed(2)}%`;
+          : (isProtected
+            ? `<span class="cyan">Locks ${pct(t.sl_locked_pct)}</span>`
+            : `Risk -${Number(t.sl_req_pct || 0).toFixed(2)}%`);
         const t1Note = t.t1_hit
           ? `<span class="pos">Cleared (${Number(t.to_t1_pct || 0).toFixed(0)}%)</span>`
           : `${Number(t.dist_to_t1_pct || 0).toFixed(2)}% away`;
         const slBarPct = t.active_sl_bar_pct ?? 0;
         const trailTick = t.t1_hit
           ? `<div class="prog-sl-tick" style="left:${slBarPct}%" title="Active Trail SL: ${inr(t.active_sl)}"></div>`
-          : "";
+          : (isProtected
+            ? `<div class="prog-sl-tick" style="left:${slBarPct}%;background:#38bdf8;" title="Protected SL: ${inr(t.active_sl)}"></div>`
+            : "");
         const chartKey = findLiveChartKey(t);
         const liveChartBtn = chartKey
           ? `<button class="live-chart-btn" type="button" data-chart-key="${esc(chartKey)}" data-tv-url="${esc(t.tv_url || "")}">Live Chart ↗</button>`
@@ -2705,8 +2717,8 @@
                 <span class="pg-sub">${t1Note}</span>
               </div>
               <div class="pg-item">
-                <span class="pg-lbl">${t.t1_hit ? "Trail SL" : "Active SL"}</span>
-                <span class="pg-val ${t.t1_hit ? "amber" : "neg"}">${inr(t.active_sl)}</span>
+                <span class="pg-lbl">${t.t1_hit ? "Trail SL" : (isProtected ? "PROTECTED SL" : "Active SL")}</span>
+                <span class="pg-val ${t.t1_hit ? "amber" : (isProtected ? "cyan" : "neg")}">${inr(t.active_sl)}</span>
                 <span class="pg-sub">${slNote}</span>
                 <button class="copy-sl" type="button" onclick="copyText('${t.active_sl}', this)">Copy SL</button>
               </div>
@@ -2837,11 +2849,14 @@
           : (gRes > 0 ? (gWins / gRes) * 100 : 0);
         const wrCls = gWr >= 40 ? "pos" : (gRes > 0 ? "neg" : "");
 
+        const gProt = o.protected_exits ?? 0;
+        const protPart = gProt > 0 ? ` · ${gProt} prot` : "";
+
         return `
           <div class="bk-tile">
             <div class="bk-head">${esc(item.title)}</div>
             <div class="bk-val ${clsSign(o.net_mtm_pct)}">${pct(o.net_mtm_pct)}</div>
-            <div class="bk-meta">WR: <strong class="mono ${wrCls}">${gWr.toFixed(1)}%</strong> (${gWins}W / ${gLosses}L) · ${o.open} open</div>
+            <div class="bk-meta">WR: <strong class="mono ${wrCls}">${gWr.toFixed(1)}%</strong> (${gWins}W / ${gLosses}L)${protPart} · ${o.open} open</div>
             <div class="bk-meta">Realized: <span class="mono ${clsSign(o.closed_net_pct)}">${pct(o.closed_net_pct)}</span></div>
           </div>
         `;
@@ -3069,7 +3084,9 @@
 
       tbody.innerHTML = filtered.map((t) => {
         const sideCls = t.side_label === "LONG" ? "b-long" : "b-short";
-        const reasonCls = t.exit_reason === "TRAIL_SL" ? "b-long" : "b-short";
+        const reasonCls = t.exit_reason === "TRAIL_SL"
+          ? "b-long"
+          : (t.exit_reason === "PROTECTED_SL" ? "b-protected" : "b-short");
         const hitT1 = Boolean(t.t1_hit) || t.exit_reason === "TRAIL_SL";
         const t1Badge = hitT1
           ? ` <span class="badge b-t1-green" title="Hit Target 1 during the trade">HIT T1</span>`

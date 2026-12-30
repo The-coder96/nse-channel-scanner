@@ -62,6 +62,7 @@ ALERT_HISTORY_FILE = "alert_history.json"
 JOURNAL_FILE = "trade_journal.csv"
 LIVE_CHARTS_FILE = os.path.join("docs", "live_charts.json")
 EOD_META_KEY = "_meta_eod_recap"
+PROTECTED_ARMED_META_KEY = "_meta_protected_armed"
 
 ENABLE_HOLIDAY_INTERCEPTOR = True  # True: silent exit on weekends & NSE holidays
 ENABLE_MARKET_HOURS_GUARD = True   # True: silent exit outside 09:15–15:35 IST
@@ -72,6 +73,10 @@ EXTRA_NSE_HOLIDAYS = set()         # Optional ad-hoc closures in "YYYY-MM-DD" fo
 VOL_MULTIPLIER = 1.5               # 15m breakout candle volume >= 1.5x 15m channel avg volume
 BREAKOUT_BUFFER_PCT = 0.15         # Min % close beyond R/S (0.15% filters weak pokes; set 0.10 if tighter)
 MIN_CANDLE_STRENGTH = 0.60         # Breakout 15m candle close quality >= 0.60 (top/bottom 40% of bar)
+
+# Mid-target stop protection (uniform across 1H & 15m; neutral to Strategy Win Rate)
+PROTECT_TRIGGER_RATIO = 0.50       # Arms once price reaches 50% of T1 distance (+0.50 * box_h from Entry)
+PROTECT_LOCK_PCT = 0.005           # Locks Active SL at +0.50% above Entry (Long) / -0.50% below Entry (Short)
 
 # Cutoff timestamp separating legacy 1H-close entries (e.g. NYKAA/UPL/BSE/ASHOKLEY) from new 15m-close entries
 EXEC_15M_EFFECTIVE_TS = pd.Timestamp("2026-12-24T11:00:00+05:30")
@@ -746,17 +751,41 @@ def append_breakout_to_journal(journal_rows, item, event_info):
     return True
 
 
-def update_open_journal_trades(journal_rows, candles_map):
+def _compute_protected_sl(entry_price, box_h, direction):
     """
-    Live & EOD Sync (Option B — Breakeven + Full-Box Trail after Target 1):
-    Idempotently replays closed 15m candles after entry for EVERY OPEN trade (both 15m & 1H)
-    so live CMP, TARGET 1 HIT, TRAIL SL, and STOP LOSS HIT alerts fire on 15m candle close.
+    Compute the 50% T1 arming trigger and locked stop level (+0.50% / -0.50%).
+    Narrow-box safety guard: if locked SL would exceed half_t1 on a very tight box,
+    cap it at 0.25 * box_h beyond entry so arming never creates an inverted stop.
+    """
+    if direction == "UPSIDE":
+        half_t1 = entry_price + (PROTECT_TRIGGER_RATIO * box_h)
+        protected_sl = round(entry_price * (1.0 + PROTECT_LOCK_PCT), 2)
+        if protected_sl > half_t1:
+            protected_sl = round(entry_price + (0.25 * box_h), 2)
+    else:
+        half_t1 = entry_price - (PROTECT_TRIGGER_RATIO * box_h)
+        protected_sl = round(entry_price * (1.0 - PROTECT_LOCK_PCT), 2)
+        if protected_sl < half_t1:
+            protected_sl = round(entry_price - (0.25 * box_h), 2)
+    return half_t1, protected_sl
+
+
+def update_open_journal_trades(journal_rows, candles_map, send_alerts=True):
+    """
+    Live & EOD Sync (3-Phase State Machine — Mid-Target Stop Protection + Option B Trail):
+    - Phase 1 (Pre-50% T1): initial sl_price active. Exit -> STOPPED_SL.
+    - Phase 2 (Protected Armed, Pre-T1): once price reaches 50% of T1 distance, lock SL at
+      +0.50% above Entry (Long) / -0.50% below Entry (Short) starting on the NEXT bar.
+      Exit -> PROTECTED_SL (neutral to Strategy Win Rate).
+    - Phase 3 (T1 Hit — Option B Trail): breakeven + full-box trail behind peak.
+      Exit -> TRAIL_SL (counts as T1 Win).
+    Retroactive safety guard: existing OPEN rows with persisted t1_hit == True skip Phase 2.
+    Idempotently replays closed 15m candles after entry for EVERY OPEN trade (both 15m & 1H).
     Legacy 1H trades entered before EXEC_15M_EFFECTIVE_TS begin 15m evaluation after their
     original 1H entry bar closed so pre-entry intra-hour wicks are never replayed.
-    Mutual cancellation: whichever triggers first (T1 or SL) sets outcome_alert and permanently
-    suppresses the opposite alert for that trade.
     """
     changed = False
+    armed_map = get_protected_armed_map()
 
     for row in journal_rows:
         if row.get("status") != "OPEN":
@@ -783,6 +812,10 @@ def update_open_journal_trades(journal_rows, candles_map):
         sl_price = _safe_float(row.get("sl_price"), plan["sl"])
         t1_price = _safe_float(row.get("target1_price"), plan["target1"])
         box_h = plan["box_h"]
+        half_t1, protected_sl = _compute_protected_sl(entry_price, box_h, direction)
+
+        # Retroactive safety guard: never force-close existing T1 trailing runners via Phase 2
+        skip_phase2 = str(row.get("t1_hit", "")).strip().lower() == "true"
 
         # Exact post-entry cutoff: legacy 1H entries start after 1H close; all new entries start after 15m close
         start_eval_ts = (
@@ -817,6 +850,8 @@ def update_open_journal_trades(journal_rows, candles_map):
 
         t1_hit = False
         t1_event_ts = None
+        protected_armed = False
+        protected_armed_ts = None
         sl_event_ts = None
         active_sl = sl_price
         peak_price = entry_price
@@ -842,14 +877,14 @@ def update_open_journal_trades(journal_rows, candles_map):
             c = float(bar["Close"])
 
             if direction == "UPSIDE":
-                # Conservative tie-breaker: check active SL before crediting same-bar highs
+                # Conservative tie-breaker: check active SL FIRST on every bar (gap-aware fill)
                 if l <= active_sl:
                     stop_fill = min(o, active_sl)
                     stop_dd = max(0.0, ((entry_price - stop_fill) / entry_price) * 100.0)
                     max_dd_pct = max(max_dd_pct, stop_dd)
                     exit_ts_str = ts.isoformat()
                     exit_price_val = round(stop_fill, 2)
-                    exit_reason = "TRAIL_SL" if t1_hit else "STOPPED_SL"
+                    exit_reason = "TRAIL_SL" if t1_hit else ("PROTECTED_SL" if protected_armed else "STOPPED_SL")
                     final_ret_pct = round(((stop_fill - entry_price) / entry_price) * 100.0, 2)
                     new_status = "CLOSED"
                     sl_event_ts = ts
@@ -860,13 +895,18 @@ def update_open_journal_trades(journal_rows, candles_map):
                 bar_dd = max(0.0, ((entry_price - l) / entry_price) * 100.0)
                 max_dd_pct = max(max_dd_pct, bar_dd)
 
-                # Option B: once Target 1 hits, move SL to Breakeven & trail 1.0 * box_h behind peak
+                # Phase 3 (T1 crossed directly or from Phase 2): Option B trail ratchet
                 if not t1_hit and h >= t1_price:
                     t1_hit = True
                     t1_event_ts = ts
-                    active_sl = round(max(entry_price, peak_price - box_h), 2)
+                    active_sl = round(max(active_sl, entry_price, peak_price - box_h), 2)
                 elif t1_hit:
                     active_sl = round(max(active_sl, entry_price, peak_price - box_h), 2)
+                # Phase 1 -> Phase 2 arming (takes effect starting NEXT bar i+1)
+                elif not skip_phase2 and not protected_armed and h >= half_t1:
+                    protected_armed = True
+                    protected_armed_ts = ts
+                    active_sl = round(max(active_sl, protected_sl), 2)
 
                 final_ret_pct = round(((c - entry_price) / entry_price) * 100.0, 2)
             else:
@@ -877,7 +917,7 @@ def update_open_journal_trades(journal_rows, candles_map):
                     max_dd_pct = max(max_dd_pct, stop_dd)
                     exit_ts_str = ts.isoformat()
                     exit_price_val = round(stop_fill, 2)
-                    exit_reason = "TRAIL_SL" if t1_hit else "STOPPED_SL"
+                    exit_reason = "TRAIL_SL" if t1_hit else ("PROTECTED_SL" if protected_armed else "STOPPED_SL")
                     final_ret_pct = round(((entry_price - stop_fill) / entry_price) * 100.0, 2)
                     new_status = "CLOSED"
                     sl_event_ts = ts
@@ -891,9 +931,13 @@ def update_open_journal_trades(journal_rows, candles_map):
                 if not t1_hit and l <= t1_price:
                     t1_hit = True
                     t1_event_ts = ts
-                    active_sl = round(min(entry_price, peak_price + box_h), 2)
+                    active_sl = round(min(active_sl, entry_price, peak_price + box_h), 2)
                 elif t1_hit:
                     active_sl = round(min(active_sl, entry_price, peak_price + box_h), 2)
+                elif not skip_phase2 and not protected_armed and l <= half_t1:
+                    protected_armed = True
+                    protected_armed_ts = ts
+                    active_sl = round(min(active_sl, protected_sl), 2)
 
                 final_ret_pct = round(((entry_price - c) / entry_price) * 100.0, 2)
 
@@ -902,9 +946,34 @@ def update_open_journal_trades(journal_rows, candles_map):
         else:
             peak_pct = round(max(0.0, ((entry_price - peak_price) / entry_price) * 100.0), 2)
 
-        # Live text-only outcome alert (mutually exclusive: T1 cancels SL, SL cancels T1)
+        # Intraday PROTECTED_ARMED alert (deduplicated via alert_history._meta_protected_armed;
+        # does NOT write outcome_alert so subsequent T1 or PROTECTED_SL exit alerts still fire)
+        if (
+            send_alerts
+            and ENABLE_OUTCOME_ALERTS
+            and new_status == "OPEN"
+            and not t1_hit
+            and protected_armed
+            and trade_id not in armed_map
+        ):
+            sent_ok = send_trade_outcome_alert(
+                row=row,
+                outcome_type="PROTECTED_ARMED",
+                event_ts=protected_armed_ts,
+                level_px=round(active_sl, 2),
+                pct_val=round(PROTECT_LOCK_PCT * 100.0, 2),
+                cmp_px=latest_cmp,
+                active_sl=round(active_sl, 2),
+                peak_pct=peak_pct,
+            )
+            if sent_ok:
+                mark_protected_armed(trade_id, protected_armed_ts.isoformat() if protected_armed_ts else "")
+                armed_map[trade_id] = protected_armed_ts.isoformat() if protected_armed_ts else "armed"
+                time.sleep(0.5)
+
+        # Live text-only outcome alert (mutually exclusive: T1 cancels SL, SL/PROTECTED_SL cancels T1)
         outcome_alert = (row.get("outcome_alert") or "").strip().upper()
-        if ENABLE_OUTCOME_ALERTS and not outcome_alert:
+        if send_alerts and ENABLE_OUTCOME_ALERTS and not outcome_alert:
             if t1_hit:
                 t1_pct = round((abs(t1_price - entry_price) / entry_price) * 100.0, 2)
                 sent_ok = send_trade_outcome_alert(
@@ -915,9 +984,24 @@ def update_open_journal_trades(journal_rows, candles_map):
                     pct_val=t1_pct,
                     cmp_px=latest_cmp,
                     active_sl=round(active_sl, 2),
+                    peak_pct=peak_pct,
                 )
                 if sent_ok:
                     outcome_alert = "T1"
+                    time.sleep(0.5)
+            elif new_status == "CLOSED" and exit_reason == "PROTECTED_SL":
+                sent_ok = send_trade_outcome_alert(
+                    row=row,
+                    outcome_type="PROTECTED_SL",
+                    event_ts=sl_event_ts,
+                    level_px=exit_price_val,
+                    pct_val=final_ret_pct,
+                    cmp_px=latest_cmp,
+                    active_sl=round(active_sl, 2),
+                    peak_pct=peak_pct,
+                )
+                if sent_ok:
+                    outcome_alert = "PROTECTED_SL"
                     time.sleep(0.5)
             elif new_status == "CLOSED" and exit_reason == "STOPPED_SL":
                 sent_ok = send_trade_outcome_alert(
@@ -928,6 +1012,7 @@ def update_open_journal_trades(journal_rows, candles_map):
                     pct_val=final_ret_pct,
                     cmp_px=latest_cmp,
                     active_sl=round(active_sl, 2),
+                    peak_pct=peak_pct,
                 )
                 if sent_ok:
                     outcome_alert = "SL"
@@ -971,7 +1056,12 @@ def update_open_journal_trades(journal_rows, candles_map):
                     f"({bars_held} bars)"
                 )
             else:
-                t1_note = f"T1 HIT | Trail SL ₹{active_sl:,.2f}" if t1_hit else f"SL ₹{active_sl:,.2f}"
+                if t1_hit:
+                    t1_note = f"T1 HIT | Trail SL ₹{active_sl:,.2f}"
+                elif protected_armed:
+                    t1_note = f"SL PROTECTED | Locked SL ₹{active_sl:,.2f}"
+                else:
+                    t1_note = f"SL ₹{active_sl:,.2f}"
                 print(
                     f"[*] Journal OPEN {trade_id}: {bars_held} bars | CMP ₹{latest_cmp:,.2f} | {t1_note} | "
                     f"Live Ret: {final_ret_pct:+.2f}% | Peak: +{peak_pct:.2f}%"
@@ -1152,6 +1242,30 @@ def set_last_eod_recap_date(date_str):
         print(f"[+] Recorded EOD recap sent for {date_str} in {ALERT_HISTORY_FILE}.")
     except Exception:
         send_error_to_discord(traceback.format_exc(), context="Saving EOD recap date")
+
+
+def get_protected_armed_map():
+    """Return dict of trade_id -> armed_ts stored under _meta_protected_armed in alert_history.json."""
+    history = _load_history_dict()
+    meta = history.get(PROTECTED_ARMED_META_KEY)
+    return dict(meta) if isinstance(meta, dict) else {}
+
+
+def mark_protected_armed(trade_id, armed_ts_str=""):
+    """Persist trade_id under _meta_protected_armed so arming alert fires at most once (survives scanner cleanup)."""
+    if not trade_id:
+        return
+    try:
+        history = _load_history_dict()
+        meta = history.get(PROTECTED_ARMED_META_KEY)
+        if not isinstance(meta, dict):
+            meta = {}
+        meta[trade_id] = armed_ts_str or datetime.now(tz=IST).isoformat()
+        history[PROTECTED_ARMED_META_KEY] = meta
+        with open(ALERT_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=4)
+    except Exception:
+        send_error_to_discord(traceback.format_exc(), context="Saving protected armed state")
 
 
 # ==============================================================================
@@ -1384,9 +1498,10 @@ def send_breakout_alert(item, event_info, image_path=None):
             os.remove(image_path)
 
 
-def send_trade_outcome_alert(row, outcome_type, event_ts, level_px, pct_val, cmp_px, active_sl):
+def send_trade_outcome_alert(row, outcome_type, event_ts, level_px, pct_val, cmp_px, active_sl, peak_pct=0.0):
     """
-    Post a compact text-only Discord alert when an OPEN trade hits Target 1 or Stop Loss.
+    Post a compact text-only Discord alert when an OPEN trade arms SL protection,
+    hits Target 1, hits Protected SL, or hits Stop Loss.
     Returns True if delivered cleanly, False otherwise.
     """
     if not DISCORD_BREAKOUT_WEBHOOK:
@@ -1409,6 +1524,18 @@ def send_trade_outcome_alert(row, outcome_type, event_ts, level_px, pct_val, cmp
             f"🎯 **TARGET 1 HIT [{tf}] [{seg}]: {sym}** *({bar_time})*\n"
             f"• **{dir_label}** | **Entry:** ₹{entry_px:,.2f} → **Target 1:** ₹{level_px:,.2f} (**+{abs(pct_val):.2f}%**)\n"
             f"• **CMP:** ₹{cmp_px:,.2f} | **Action:** {action_txt}"
+        )
+    elif outcome_type == "PROTECTED_ARMED":
+        content_text = (
+            f"🛡️ **SL PROTECTED (+{abs(pct_val):.2f}%) [{tf}] [{seg}]: {sym}** *({bar_time})*\n"
+            f"• **{dir_label}** | Reached 50% of T1 | **Entry:** ₹{entry_px:,.2f} | **CMP:** ₹{cmp_px:,.2f}\n"
+            f"• **Action:** Move Active SL to **₹{active_sl:,.2f}** (Peak: +{peak_pct:.2f}%)"
+        )
+    elif outcome_type == "PROTECTED_SL":
+        content_text = (
+            f"🛡️ **PROTECTED SL HIT [{tf}] [{seg}]: {sym}** *({bar_time})*\n"
+            f"• **{dir_label}** | **Entry:** ₹{entry_px:,.2f} → **Exit:** ₹{level_px:,.2f} (**{pct_val:+.2f}%**)\n"
+            f"• **Peak:** +{peak_pct:.2f}% | **Status:** Closed *(neutral to Win Rate)*"
         )
     else:
         content_text = (
@@ -1464,8 +1591,19 @@ def send_eod_journal_recap(journal_rows, ist_now):
 
         if status == "OPEN":
             cmp_px = _safe_float(row.get("cmp"), _safe_float(row.get("entry_price"), 0.0))
+            entry_px = _safe_float(row.get("entry_price"), 0.0)
             active_sl = _safe_float(row.get("active_sl"), _safe_float(row.get("sl_price"), 0.0))
-            t1_badge = "🎯 **T1 HIT** | " if str(row.get("t1_hit", "")).strip().lower() == "true" else ""
+            is_t1 = str(row.get("t1_hit", "")).strip().lower() == "true"
+            is_protected = (not is_t1) and entry_px > 0 and (
+                (row.get("direction", "UPSIDE") == "UPSIDE" and active_sl > entry_px)
+                or (row.get("direction", "UPSIDE") != "UPSIDE" and active_sl < entry_px)
+            )
+            if is_t1:
+                t1_badge = "🎯 **T1 HIT** | "
+            elif is_protected:
+                t1_badge = "🛡️ **SL Protected** | "
+            else:
+                t1_badge = ""
             open_lines.append(
                 f"• **{sym}** `[{tf}] [{seg}]` {dir_label} — **{ret_pct:+.2f}%** (CMP ₹{cmp_px:,.2f}) | "
                 f"{t1_badge}Active SL: ₹{active_sl:,.2f} | Peak: +{peak_pct:.2f}%"
@@ -1533,12 +1671,21 @@ def send_eod_journal_recap(journal_rows, ist_now):
         sections.append(f"**🔭 2W PEAK ALERTS ({len(peak_2w_lines)})**\n" + "\n".join(peak_2w_lines))
 
     # T1-based Strategy Win Rate (identical to dashboard_exporter.py):
-    # Win = t1_hit == True (trailing open or closed) | Loss = STOPPED_SL | Pending = open without T1 yet
+    # Win = t1_hit == True | Loss = STOPPED_SL (not t1_hit) | Neutral = PROTECTED_SL (excluded from denominator)
     all_closed = [r for r in journal_rows if r.get("status") == "CLOSED"]
     all_open = [r for r in journal_rows if r.get("status") == "OPEN"]
     t1_wins = sum(1 for r in journal_rows if str(r.get("t1_hit", "")).strip().lower() == "true")
     trailing_wins = sum(1 for r in all_open if str(r.get("t1_hit", "")).strip().lower() == "true")
-    losses = sum(1 for r in all_closed if str(r.get("t1_hit", "")).strip().lower() != "true")
+    protected_exits = sum(
+        1 for r in all_closed
+        if str(r.get("t1_hit", "")).strip().lower() != "true"
+        and str(r.get("exit_reason", "")).strip().upper() == "PROTECTED_SL"
+    )
+    losses = sum(
+        1 for r in all_closed
+        if str(r.get("t1_hit", "")).strip().lower() != "true"
+        and str(r.get("exit_reason", "")).strip().upper() != "PROTECTED_SL"
+    )
     pending = len(all_open) - trailing_wins
     resolved = t1_wins + losses
     win_rate = (t1_wins / resolved) * 100.0 if resolved else 0.0
@@ -1548,6 +1695,8 @@ def send_eod_journal_recap(journal_rows, ist_now):
     total_mtm = closed_net + open_net
 
     wr_parts = [f"{t1_wins}W / {losses}L"]
+    if protected_exits > 0:
+        wr_parts.append(f"{protected_exits} prot")
     if trailing_wins > 0:
         wr_parts.append(f"{trailing_wins} trail")
     if pending > 0:
