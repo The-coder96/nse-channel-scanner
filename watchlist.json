@@ -1,1 +1,25 @@
-[]
+[
+    {
+        "key": "NSE:SIEMENS|15m",
+        "symbol": "SIEMENS",
+        "segment": "F&O",
+        "tv_symbol": "NSE:SIEMENS",
+        "yf_symbol": "SIEMENS.NS",
+        "timeframe": "15m",
+        "tv_interval": "15",
+        "resistance": 3795.6,
+        "support": 3690.0,
+        "current_price": 3738.0,
+        "height_pct": 2.86,
+        "bars": 180,
+        "touches": 6,
+        "score": 87.9,
+        "avg_vol": 5417.53,
+        "avg_vol_15m": 5417.53,
+        "dist_res_pct": 1.54,
+        "dist_sup_pct": 1.28,
+        "nearest_edge_pct": 1.28,
+        "nearest_edge": "Support",
+        "box_start_ts": "2026-12-22T14:15:00+05:30"
+    }
+]

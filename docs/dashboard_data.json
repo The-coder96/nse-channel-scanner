@@ -1,10 +1,10 @@
 {
   "meta": {
-    "generated_at_iso": "2027-01-01T15:31:24.057126+05:30",
-    "generated_at_ist": "01 Jan 2027, 03:31 PM IST",
-    "last_source": "watchdog",
+    "generated_at_iso": "2027-01-01T16:30:49.872087+05:30",
+    "generated_at_ist": "01 Jan 2027, 04:30 PM IST",
+    "last_source": "scanner",
     "last_watchdog_sync_ist": "01 Jan 2027, 03:31 PM IST",
-    "last_scanner_sync_ist": "31 Dec 2026, 04:30 PM IST",
+    "last_scanner_sync_ist": "01 Jan 2027, 04:30 PM IST",
     "universe": "NSE F&O Only"
   },
   "summary": {
@@ -28,9 +28,9 @@
     "all_net_mtm_pct": 20.53,
     "t1_hit_count": 7,
     "t1_hit_rate_pct": 43.8,
-    "radar_count": 0,
+    "radar_count": 1,
     "radar_1h_count": 0,
-    "radar_15m_count": 0,
+    "radar_15m_count": 1,
     "stopped_then_t1_2w_count": 4
   },
   "breakdowns": {
@@ -441,7 +441,30 @@
       "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3AEICHERMOT&interval=60"
     }
   ],
-  "radar": [],
+  "radar": [
+    {
+      "key": "NSE:SIEMENS|15m",
+      "symbol": "SIEMENS",
+      "segment": "F&O",
+      "timeframe": "15m",
+      "current_price": 3738.0,
+      "resistance": 3795.6,
+      "support": 3690.0,
+      "height_pct": 2.86,
+      "bars": 180,
+      "touches": 6,
+      "score": 87.9,
+      "dist_res_pct": 1.54,
+      "dist_sup_pct": 1.28,
+      "nearest_edge": "Support",
+      "nearest_edge_pct": 1.28,
+      "box_position_pct": 45.5,
+      "days_in_zone": 1,
+      "first_alert_date": "2027-01-01",
+      "is_reentry": false,
+      "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ASIEMENS&interval=15"
+    }
+  ],
   "closed_trades": [
     {
       "trade_id": "MANKIND|15m|20261231_1300",
