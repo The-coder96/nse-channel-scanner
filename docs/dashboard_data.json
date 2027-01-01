@@ -1,9 +1,9 @@
 {
   "meta": {
-    "generated_at_iso": "2026-12-31T16:30:46.118012+05:30",
-    "generated_at_ist": "31 Dec 2026, 04:30 PM IST",
-    "last_source": "scanner",
-    "last_watchdog_sync_ist": "31 Dec 2026, 03:31 PM IST",
+    "generated_at_iso": "2027-01-01T09:16:31.547340+05:30",
+    "generated_at_ist": "01 Jan 2027, 09:16 AM IST",
+    "last_source": "watchdog",
+    "last_watchdog_sync_ist": "01 Jan 2027, 09:16 AM IST",
     "last_scanner_sync_ist": "31 Dec 2026, 04:30 PM IST",
     "universe": "NSE F&O Only"
   },
@@ -24,8 +24,8 @@
     "strategy_win_rate_pct": 42.9,
     "closed_net_return_pct": -8.29,
     "closed_avg_return_pct": -0.69,
-    "open_net_mtm_pct": 25.99,
-    "all_net_mtm_pct": 17.7,
+    "open_net_mtm_pct": 25.78,
+    "all_net_mtm_pct": 17.49,
     "t1_hit_count": 6,
     "t1_hit_rate_pct": 40.0,
     "radar_count": 1,
@@ -50,9 +50,9 @@
         "closed_win_rate_pct": 66.7,
         "t1_hits": 4,
         "closed_net_pct": -3.98,
-        "open_net_pct": 20.76,
-        "net_mtm_pct": 16.78,
-        "avg_ret_pct": 2.8
+        "open_net_pct": 20.55,
+        "net_mtm_pct": 16.57,
+        "avg_ret_pct": 2.76
       },
       "15m": {
         "total": 9,
@@ -109,9 +109,9 @@
         "closed_win_rate_pct": 33.3,
         "t1_hits": 5,
         "closed_net_pct": -5.07,
-        "open_net_pct": 25.99,
-        "net_mtm_pct": 20.92,
-        "avg_ret_pct": 2.32
+        "open_net_pct": 25.78,
+        "net_mtm_pct": 20.71,
+        "avg_ret_pct": 2.3
       }
     }
   },
@@ -233,8 +233,8 @@
     },
     {
       "label": "Live (+3 Open)",
-      "cum_pct": 17.7,
-      "trade_pct": 25.99,
+      "cum_pct": 17.49,
+      "trade_pct": 25.78,
       "symbol": "OPEN MTM",
       "type": "open_mtm"
     }
@@ -253,7 +253,7 @@
       "score": 76.4,
       "entry_ts": "2026-12-11T15:15:00+05:30",
       "entry_price": 542.6,
-      "cmp": 471.65,
+      "cmp": 472.75,
       "sl_price": 556.97,
       "active_sl": 491.84,
       "target1_price": 513.86,
@@ -269,10 +269,10 @@
       "t1_hours": 95.5,
       "sl_locked_pct": 9.35,
       "dist_to_t1_pct": 0.0,
-      "sl_buffer_pct": 4.28,
+      "sl_buffer_pct": 4.04,
       "bar_pct": 100.0,
       "active_sl_bar_pct": 100.0,
-      "to_t1_pct": 246.9,
+      "to_t1_pct": 243.0,
       "peak_price": 463.1,
       "peak_pct": 14.65,
       "max_drawdown_pct": 1.11,
@@ -280,7 +280,7 @@
       "exit_price": null,
       "exit_reason": "",
       "sl_protected": false,
-      "return_pct": 13.08,
+      "return_pct": 12.87,
       "bars_held": 91,
       "status": "OPEN",
       "peak_2w_price": 478.3,
