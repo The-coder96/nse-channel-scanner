@@ -2228,6 +2228,74 @@
         ctx.fillText("EXIT", lx + lblW / 2, ly + lblH / 2 + 0.5);
       }
 
+      // 4d. Inline R:R Text Labels beside TR & CMP (Open trades ONLY when Trail SL crossed beyond T1)
+      if (!isRadar && !isClosed && ch.t1_hit === true) {
+        const entryVal = Number(ch.entry_price);
+        const slVal = Number(ch.sl_price);
+        const t1Val = Number(ch.target1_price);
+        const activeSlVal = Number(ch.active_sl);
+        const cmpVal = Number(ch.cmp);
+        const validNums = [entryVal, slVal, t1Val, activeSlVal, cmpVal].every(
+          (v) => Number.isFinite(v) && v > 0
+        );
+        const initialRisk = validNums ? Math.abs(entryVal - slVal) : 0;
+        const trailCrossedT1 = validNums && (isLong ? activeSlVal > t1Val : activeSlVal < t1Val);
+
+        if (validNums && initialRisk > 0 && trailCrossedT1) {
+          const trailRR = isLong
+            ? (activeSlVal - entryVal) / initialRisk
+            : (entryVal - activeSlVal) / initialRisk;
+          const cmpRR = isLong
+            ? (cmpVal - entryVal) / initialRisk
+            : (entryVal - cmpVal) / initialRisk;
+
+          const minY = padT + 8;
+          const maxY = priceBottom - 8;
+          const rrLabels = [];
+
+          const yTrailLbl = yOf(activeSlVal);
+          if (trailRR > 0 && yTrailLbl >= minY && yTrailLbl <= maxY) {
+            rrLabels.push({
+              y: yTrailLbl,
+              text: `(1:${trailRR.toFixed(2)} R:R)`,
+              color: "#f59e0b",
+            });
+          }
+
+          const yCmpLbl = yOf(cmpVal);
+          if (cmpRR > 0 && yCmpLbl >= minY && yCmpLbl <= maxY) {
+            rrLabels.push({
+              y: yCmpLbl,
+              text: `(1:${cmpRR.toFixed(2)} R:R)`,
+              color: "#10b981",
+            });
+          }
+
+          if (rrLabels.length === 2 && Math.abs(rrLabels[1].y - rrLabels[0].y) < 16) {
+            rrLabels.sort((a, b) => a.y - b.y);
+            rrLabels[0].y = Math.max(minY, rrLabels[0].y - 8);
+            rrLabels[1].y = Math.min(maxY, rrLabels[1].y + 8);
+          }
+
+          if (rrLabels.length > 0) {
+            const rx = padL + plotW - 6;
+            ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            rrLabels.forEach((lbl) => {
+              const tw = ctx.measureText(lbl.text).width;
+              const pillW = tw + 6;
+              const pillH = 15;
+              ctx.fillStyle = "rgba(11, 15, 25, 0.85)";
+              drawRoundedRect(ctx, rx - tw - 3, lbl.y - pillH / 2, pillW, pillH, 3);
+              ctx.fill();
+              ctx.fillStyle = lbl.color;
+              ctx.fillText(lbl.text, rx, lbl.y + 0.5);
+            });
+          }
+        }
+      }
+
       ctx.restore(); // end price clip
 
       // 5. Volume Bars (bottom pane)
