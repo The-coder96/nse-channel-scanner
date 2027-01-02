@@ -17,12 +17,18 @@ const SAHI_USER_AGENT = "AlphaResearchDesk/1.0";
 const TOKEN_KV_KEY = "sahi:access_token:v1";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
 const QUOTES_KV_PREFIX = "sahi:quotes:v1:";
+const MARGIN_LTP_KV_PREFIX = "sahi:margin_ltp:v1:";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKEN_BUFFER_MS = 5 * 60 * 1000;
 const QUOTES_TTL_SEC = 30;
+const MARGIN_LTP_TTL_SEC = 20;
 const MAX_LTP_BATCH = 100;
+const MAX_CANDIDATE_STRIKES = 26;
+const LTP_MIN_INTERVAL_MS = 1150;
+const MAX_RETRY_AFTER_SEC = 5;
+const DEFAULT_RETRY_AFTER_MS = 1200;
 const MIN_ROLL_DTE = 5;
 const FUTURES_MARGIN_RATE_PCT = 22;
 const FUTURES_MARGIN_RATE = FUTURES_MARGIN_RATE_PCT / 100;
@@ -33,7 +39,10 @@ const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 // Fast L1 isolate caches (KV remains the persistent L2 cache)
 let memToken = null; // { access_token: string, expires_at_ms: number }
+let lastLtpCallMs = 0;
+let nextLtpAllowedMs = 0;
 const memQuotes = new Map(); // key -> { expires_at_ms: number, payload: object }
+const memMarginLtp = new Map(); // key -> { expires_at_ms: number, queriedIds: number[], ltpById: object }
 
 // ---------------------------------------------------------------------------
 // Response & Security Helpers
@@ -391,7 +400,29 @@ async function getAccessToken(env, { forceRefresh = false } = {}) {
   return entry.access_token;
 }
 
-async function sahiGetJson(env, pathWithQuery, { retried = false } = {}) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForLtpSlot() {
+  const now = Date.now();
+  const minFromLast = lastLtpCallMs > 0 ? lastLtpCallMs + LTP_MIN_INTERVAL_MS : 0;
+  const target = Math.max(nextLtpAllowedMs, minFromLast);
+  const waitMs = Math.max(0, target - now);
+  const slotStart = now + waitMs;
+  nextLtpAllowedMs = slotStart + LTP_MIN_INTERVAL_MS;
+  if (waitMs > 0) {
+    await sleep(waitMs);
+  }
+}
+
+async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetried = false } = {}) {
+  const isLtp = pathWithQuery.startsWith("/v1/marketdata/ltp");
+  if (isLtp) {
+    await waitForLtpSlot();
+    lastLtpCallMs = Date.now();
+  }
+
   const token = await getAccessToken(env, { forceRefresh: false });
   const res = await fetch(`${SAHI_API_BASE}${pathWithQuery}`, {
     method: "GET",
@@ -405,7 +436,30 @@ async function sahiGetJson(env, pathWithQuery, { retried = false } = {}) {
   if (res.status === 401 && !retried) {
     await clearCachedToken(env);
     await getAccessToken(env, { forceRefresh: true });
-    return sahiGetJson(env, pathWithQuery, { retried: true });
+    return sahiGetJson(env, pathWithQuery, { retried: true, rateLimitRetried });
+  }
+
+  if (res.status === 429 && isLtp && !rateLimitRetried) {
+    const rawRetry = (res.headers.get("retry-after") || "").trim();
+    let delayMs = DEFAULT_RETRY_AFTER_MS;
+    if (/^\d+$/.test(rawRetry)) {
+      const retrySec = Number(rawRetry);
+      if (retrySec > MAX_RETRY_AFTER_SEC) {
+        const route = pathWithQuery.split("?")[0];
+        const errMsg = await buildUpstreamErrorMessage(res, `Sahi API ${route}`, env, [token]);
+        const err = new Error(errMsg);
+        err.status = res.status;
+        throw err;
+      }
+      delayMs = retrySec * 1000 + 150;
+    }
+    // Drain body cleanly and schedule the single retry right after delayMs
+    try { await res.text(); } catch (_) {}
+    const retryAt = Date.now() + delayMs;
+    lastLtpCallMs = retryAt - LTP_MIN_INTERVAL_MS;
+    nextLtpAllowedMs = retryAt;
+    await sleep(delayMs);
+    return sahiGetJson(env, pathWithQuery, { retried, rateLimitRetried: true });
   }
 
   if (!res.ok) {
@@ -898,6 +952,55 @@ async function handleQuotes(request, env) {
   return jsonResponse(payload);
 }
 
+function selectCandidateOptions(optionTuples, refPrice, maxCount = MAX_CANDIDATE_STRIKES) {
+  if (!Array.isArray(optionTuples) || !optionTuples.length) return [];
+  let pivot = refPrice;
+  if (!Number.isFinite(pivot) || pivot <= 0) {
+    pivot = optionTuples[Math.floor(optionTuples.length / 2)][1];
+  }
+  return optionTuples
+    .map((tuple, idx) => ({ tuple, idx, diff: Math.abs(tuple[1] - pivot) }))
+    .sort((a, b) => a.diff - b.diff || a.idx - b.idx)
+    .slice(0, maxCount)
+    .map((x) => x.tuple)
+    .sort((a, b) => a[1] - b[1]);
+}
+
+async function readMarginLtpCache(env, cacheKey, nowMs) {
+  const l1 = memMarginLtp.get(cacheKey);
+  if (l1 && l1.expires_at_ms > nowMs && l1.ltpById) {
+    return l1;
+  }
+  try {
+    const kvEntry = await env.SAHI_CACHE.get(cacheKey, "json");
+    if (kvEntry && kvEntry.expires_at_ms > nowMs && kvEntry.ltpById) {
+      memMarginLtp.set(cacheKey, kvEntry);
+      return kvEntry;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function writeMarginLtpCache(env, cacheKey, queriedIds, ltpMap, nowMs) {
+  const ltpById = {};
+  for (const [id, px] of ltpMap.entries()) {
+    ltpById[String(id)] = px;
+  }
+  const entry = {
+    expires_at_ms: nowMs + MARGIN_LTP_TTL_SEC * 1000,
+    queriedIds: [...new Set(queriedIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))],
+    ltpById,
+  };
+  memMarginLtp.set(cacheKey, entry);
+  try {
+    await env.SAHI_CACHE.put(
+      cacheKey,
+      JSON.stringify(entry),
+      { expirationTtl: Math.max(60, MARGIN_LTP_TTL_SEC) }
+    );
+  } catch (_) {}
+}
+
 async function handleMargin(request, env) {
   let body;
   try {
@@ -916,6 +1019,7 @@ async function handleMargin(request, env) {
   const status = String((body && body.status) || "OPEN").trim().toUpperCase();
   const isOpen = status === "OPEN";
 
+  const refPriceInput = toFiniteNumber(body && body.ref_price);
   const entry = toFiniteNumber(body && body.entry);
   const sl = toFiniteNumber(body && body.sl);
   const t1 = toFiniteNumber(body && body.t1);
@@ -928,24 +1032,70 @@ async function handleMargin(request, env) {
     return jsonResponse({ ok: false, error: `F&O contract metadata not found for ${symbol}` }, 404);
   }
 
-  const baseIds = [];
-  if (info.spot && info.spot.id) baseIds.push(info.spot.id);
-  if (info.future && info.future.id) baseIds.push(info.future.id);
-
-  const baseLtpMap = baseIds.length ? await fetchBatchLtp(env, baseIds) : new Map();
-  const spotLtp = info.spot && baseLtpMap.has(info.spot.id) ? baseLtpMap.get(info.spot.id) : null;
-  const futuresLtp = info.future && baseLtpMap.has(info.future.id) ? baseLtpMap.get(info.future.id) : null;
-
   const optionType = isLong ? "CE" : "PE";
   const optionPool = isLong ? info.calls : info.puts;
-  const atmRefPrice = spotLtp ?? entry ?? futuresLtp;
+  const strikeRefPrice = refPriceInput ?? entry ?? sl ?? t1 ?? null;
+  const candidateOptions = selectCandidateOptions(optionPool, strikeRefPrice, MAX_CANDIDATE_STRIKES);
+
+  const batchIds = [];
+  if (info.spot && info.spot.id) batchIds.push(info.spot.id);
+  if (info.future && info.future.id) batchIds.push(info.future.id);
+  for (const optTuple of candidateOptions) {
+    if (optTuple && optTuple[0]) batchIds.push(optTuple[0]);
+  }
+
+  const nowMs = Date.now();
+  const marginCacheKey = `${MARGIN_LTP_KV_PREFIX}${symbol}:${optionType}`;
+  const cached = await readMarginLtpCache(env, marginCacheKey, nowMs);
+
+  let queriedIds = [];
+  let ltpMap = new Map();
+  let cacheUsable = false;
+  if (cached) {
+    const cachedQueriedSet = new Set((cached.queriedIds || []).map(Number));
+    const hasBase =
+      (!info.spot || !info.spot.id || cachedQueriedSet.has(Number(info.spot.id))) &&
+      (!info.future || !info.future.id || cachedQueriedSet.has(Number(info.future.id)));
+    if (hasBase) {
+      cacheUsable = true;
+      queriedIds = [...cachedQueriedSet];
+      for (const [k, v] of Object.entries(cached.ltpById || {})) {
+        const numId = Number(k);
+        if (Number.isInteger(numId) && typeof v === "number" && Number.isFinite(v)) {
+          ltpMap.set(numId, v);
+        }
+      }
+    }
+  }
+
+  if (!cacheUsable && batchIds.length > 0) {
+    queriedIds = [...new Set(batchIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    ltpMap = await fetchBatchLtp(env, queriedIds);
+    await writeMarginLtpCache(env, marginCacheKey, queriedIds, ltpMap, nowMs);
+  }
+
+  const queriedIdSet = new Set(queriedIds);
+  const spotLtp = info.spot && ltpMap.has(info.spot.id) ? ltpMap.get(info.spot.id) : null;
+  const futuresLtp = info.future && ltpMap.has(info.future.id) ? ltpMap.get(info.future.id) : null;
+
+  const atmRefPrice = spotLtp ?? strikeRefPrice ?? futuresLtp;
   const atmOpt = atmRefPrice !== null ? findNearestAtmOption(optionPool, atmRefPrice) : null;
 
   let optionLtp = null;
   if (atmOpt && atmOpt.id) {
-    const optLtpMap = await fetchBatchLtp(env, [atmOpt.id]);
-    if (optLtpMap.has(atmOpt.id)) {
-      optionLtp = optLtpMap.get(atmOpt.id);
+    if (ltpMap.has(atmOpt.id)) {
+      optionLtp = ltpMap.get(atmOpt.id);
+    } else if (!queriedIdSet.has(Number(atmOpt.id))) {
+      // Fallback ONLY when live Spot moved outside the pre-batched strike window
+      const fallbackMap = await fetchBatchLtp(env, [atmOpt.id]);
+      queriedIds.push(Number(atmOpt.id));
+      for (const [id, px] of fallbackMap.entries()) {
+        ltpMap.set(id, px);
+      }
+      if (fallbackMap.has(atmOpt.id)) {
+        optionLtp = fallbackMap.get(atmOpt.id);
+      }
+      await writeMarginLtpCache(env, marginCacheKey, queriedIds, ltpMap, Date.now());
     }
   }
 

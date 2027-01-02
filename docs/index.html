@@ -4435,6 +4435,7 @@
         direction: isOpen
           ? (MG.item.direction || (MG.item.side_label === "SHORT" ? "DOWNSIDE" : "UPSIDE"))
           : (MG.item.nearest_edge === "Support" ? "DOWNSIDE" : "UPSIDE"),
+        ref_price: isOpen ? (MG.item.cmp ?? null) : (MG.item.current_price ?? null),
         entry: isOpen ? MG.item.entry_price : null,
         sl: isOpen ? MG.item.sl_price : null,
         t1: isOpen ? MG.item.target1_price : null,
