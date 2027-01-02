@@ -12,6 +12,7 @@
 const SAHI_AUTH_URL = "https://apis.sahi.com/api/v1/apikeys/token";
 const SAHI_API_BASE = "https://direct.sahi.com";
 const SCRIP_MASTER_URL = "https://assets.sahi.com/external/instruments.csv";
+const SAHI_USER_AGENT = "AlphaResearchDesk/1.0";
 
 const TOKEN_KV_KEY = "sahi:access_token:v1";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
@@ -219,6 +220,100 @@ async function clearCachedToken(env) {
   }
 }
 
+function sanitizeDiagnosticText(raw, secretValues = [], maxLen = 140) {
+  let text = String(raw ?? "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+
+  for (const s of secretValues) {
+    if (typeof s === "string" && s.length >= 4) {
+      text = text.split(s).join("[REDACTED]");
+    }
+  }
+
+  text = text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/\bpk_[A-Za-z0-9_-]+/g, "[REDACTED_KEY]")
+    .replace(/\bsahi_sk_[A-Za-z0-9_-]+/g, "[REDACTED_SECRET]")
+    .replace(/\beyJ[A-Za-z0-9_.-]+/g, "[REDACTED_TOKEN]")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (text.length > maxLen) {
+    return `${text.slice(0, maxLen).trimEnd()}...`;
+  }
+  return text;
+}
+
+async function buildUpstreamErrorMessage(res, label, env, extraSecrets = []) {
+  const contentType = (res.headers.get("content-type") || "").trim();
+  const server = (res.headers.get("server") || "").trim();
+  const cfRay = (res.headers.get("cf-ray") || "").trim();
+  const secretValues = [
+    env && typeof env.SAHI_KEY_ID === "string" ? env.SAHI_KEY_ID.trim() : "",
+    env && typeof env.SAHI_SECRET === "string" ? env.SAHI_SECRET.trim() : "",
+    env && typeof env.SAHI_TOTP_SECRET === "string" ? env.SAHI_TOTP_SECRET.trim() : "",
+    env && typeof env.DASHBOARD_PIN === "string" ? env.DASHBOARD_PIN.trim() : "",
+    ...extraSecrets,
+  ].filter(Boolean);
+
+  let rawText = "";
+  try {
+    rawText = await res.text();
+  } catch (_) {}
+
+  let parsed = null;
+  const trimmedBody = rawText.trim();
+  if (
+    contentType.toLowerCase().includes("json") ||
+    trimmedBody.startsWith("{") ||
+    trimmedBody.startsWith("[")
+  ) {
+    try {
+      const candidate = JSON.parse(trimmedBody);
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+        parsed = candidate;
+      }
+    } catch (_) {}
+  }
+
+  const metaParts = [`content-type: ${contentType || "unknown"}`];
+
+  if (parsed) {
+    const fieldParts = [];
+    const pickStr = (v) => {
+      if (typeof v === "string" || typeof v === "number") return String(v);
+      return "";
+    };
+    const code = pickStr(parsed.code);
+    const errorVal = typeof parsed.error === "object" && parsed.error !== null
+      ? pickStr(parsed.error.code || parsed.error.message || "")
+      : pickStr(parsed.error);
+    const message = pickStr(parsed.message);
+    const requestId = pickStr(parsed.request_id);
+
+    if (code) fieldParts.push(`code=${sanitizeDiagnosticText(code, secretValues, 80)}`);
+    if (errorVal) fieldParts.push(`error=${sanitizeDiagnosticText(errorVal, secretValues, 120)}`);
+    if (message) fieldParts.push(`message=${sanitizeDiagnosticText(message, secretValues, 180)}`);
+    if (requestId) fieldParts.push(`request_id=${sanitizeDiagnosticText(requestId, secretValues, 80)}`);
+
+    const fieldsSuffix = fieldParts.length ? ` ${fieldParts.join(" | ")}` : "";
+    return `${label} failed with HTTP ${res.status} [${metaParts.join("; ")}]${fieldsSuffix}`;
+  }
+
+  if (server) metaParts.push(`server: ${sanitizeDiagnosticText(server, secretValues, 60)}`);
+  if (cfRay) metaParts.push(`cf-ray: ${sanitizeDiagnosticText(cfRay, secretValues, 60)}`);
+  const preview = sanitizeDiagnosticText(rawText, secretValues, 140);
+  return `${label} failed with HTTP ${res.status} [${metaParts.join("; ")}]${preview ? ` ${preview}` : ""}`;
+}
+
 async function getAccessToken(env, { forceRefresh = false } = {}) {
   const nowMs = Date.now();
   if (!forceRefresh) {
@@ -236,30 +331,31 @@ async function getAccessToken(env, { forceRefresh = false } = {}) {
     }
   }
 
-  const totp = await generateTotp(env.SAHI_TOTP_SECRET, nowMs);
+  const keyId = env.SAHI_KEY_ID.trim();
+  const secret = env.SAHI_SECRET.trim();
+  const totpSecret = env.SAHI_TOTP_SECRET.trim();
+  const totp = await generateTotp(totpSecret, nowMs);
+
   const mintRes = await fetch(SAHI_AUTH_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "Accept": "application/json",
+      "User-Agent": SAHI_USER_AGENT,
     },
     body: JSON.stringify({
-      key_id: env.SAHI_KEY_ID.trim(),
-      secret: env.SAHI_SECRET.trim(),
+      key_id: keyId,
+      secret,
       totp,
       scopes: ["marketdata.read"],
     }),
   });
 
   if (!mintRes.ok) {
-    let errHint = "";
-    try {
-      const errBody = await mintRes.json();
-      if (errBody && (errBody.code || errBody.message)) {
-        errHint = ` (${errBody.code || "ERR"}: ${String(errBody.message || "").slice(0, 120)})`;
-      }
-    } catch (_) {}
-    throw new Error(`Sahi auth failed with HTTP ${mintRes.status}${errHint}`);
+    const errMsg = await buildUpstreamErrorMessage(mintRes, "Sahi auth", env, [totp]);
+    const err = new Error(errMsg);
+    err.status = mintRes.status;
+    throw err;
   }
 
   const data = await mintRes.json();
@@ -302,6 +398,7 @@ async function sahiGetJson(env, pathWithQuery, { retried = false } = {}) {
     headers: {
       "Authorization": `Bearer ${token}`,
       "Accept": "application/json",
+      "User-Agent": SAHI_USER_AGENT,
     },
   });
 
@@ -312,14 +409,9 @@ async function sahiGetJson(env, pathWithQuery, { retried = false } = {}) {
   }
 
   if (!res.ok) {
-    let errHint = "";
-    try {
-      const errBody = await res.json();
-      if (errBody && (errBody.code || errBody.message)) {
-        errHint = ` (${errBody.code || "ERR"}: ${String(errBody.message || "").slice(0, 120)})`;
-      }
-    } catch (_) {}
-    const err = new Error(`Sahi API ${pathWithQuery.split("?")[0]} failed with HTTP ${res.status}${errHint}`);
+    const route = pathWithQuery.split("?")[0];
+    const errMsg = await buildUpstreamErrorMessage(res, `Sahi API ${route}`, env, [token]);
+    const err = new Error(errMsg);
     err.status = res.status;
     throw err;
   }
