@@ -16,8 +16,8 @@ const SAHI_USER_AGENT = "AlphaResearchDesk/1.0";
 
 const TOKEN_KV_KEY = "sahi:access_token:v1";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
-const QUOTES_KV_PREFIX = "sahi:quotes:v1:";
-const MARGIN_LTP_KV_PREFIX = "sahi:margin_ltp:v1:";
+const QUOTES_KV_PREFIX = "sahi:quotes:v2:";
+const MARGIN_LTP_KV_PREFIX = "sahi:margin_q:v2:";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -417,8 +417,10 @@ async function waitForLtpSlot() {
 }
 
 async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetried = false } = {}) {
-  const isLtp = pathWithQuery.startsWith("/v1/marketdata/ltp");
-  if (isLtp) {
+  const isRateLimitedMd =
+    pathWithQuery.startsWith("/v1/marketdata/ltp") ||
+    pathWithQuery.startsWith("/v1/marketdata/quotes");
+  if (isRateLimitedMd) {
     await waitForLtpSlot();
     lastLtpCallMs = Date.now();
   }
@@ -439,7 +441,7 @@ async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetri
     return sahiGetJson(env, pathWithQuery, { retried: true, rateLimitRetried });
   }
 
-  if (res.status === 429 && isLtp && !rateLimitRetried) {
+  if (res.status === 429 && isRateLimitedMd && !rateLimitRetried) {
     const rawRetry = (res.headers.get("retry-after") || "").trim();
     let delayMs = DEFAULT_RETRY_AFTER_MS;
     if (/^\d+$/.test(rawRetry)) {
@@ -473,28 +475,121 @@ async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetri
   return res.json();
 }
 
-function extractPaiseValue(node) {
-  if (typeof node === "number" && Number.isFinite(node)) return node;
-  if (typeof node === "string" && node.trim() !== "" && Number.isFinite(Number(node))) {
-    return Number(node);
-  }
-  if (node && typeof node === "object") {
-    for (const k of ["ltp", "last_price", "last_traded_price", "price"]) {
-      const v = node[k];
-      if (typeof v === "number" && Number.isFinite(v)) return v;
-      if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) {
-        return Number(v);
-      }
-    }
+function toPositivePaise(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
   }
   return null;
 }
 
 /**
- * Parse Sahi `/v1/marketdata/ltp` response into Map<instrument_id, priceInINR>.
- * Sahi returns prices in integer paise (divide by 100 for INR).
+ * Extract best non-zero price in paise from a Sahi quote/ltp entry.
+ * Official Sahi `/v1/marketdata/quotes` fields: `last_trade_price`, `prev_close_price`.
+ * Falls back to alternate close/LTP keys so weekend/after-hours 0/null LTP still resolves.
+ * Returns { price: number (INR), source: "ltp" | "prev_close" } | null.
  */
-function parseLtpResponse(payload, requestedIds) {
+function extractBestQuotePrice(node) {
+  const direct = toPositivePaise(node);
+  if (direct !== null) {
+    return { price: round2(direct / 100), source: "ltp" };
+  }
+  if (!node || typeof node !== "object") return null;
+
+  for (const k of ["last_trade_price", "ltp", "last_price", "last_traded_price", "price"]) {
+    const p = toPositivePaise(node[k]);
+    if (p !== null) {
+      return { price: round2(p / 100), source: "ltp" };
+    }
+  }
+
+  for (const k of ["prev_close_price", "prev_close", "previous_close", "close_price", "close"]) {
+    const p = toPositivePaise(node[k]);
+    if (p !== null) {
+      return { price: round2(p / 100), source: "prev_close" };
+    }
+  }
+
+  if (node.ohlc && typeof node.ohlc === "object") {
+    const p = toPositivePaise(node.ohlc.close);
+    if (p !== null) {
+      return { price: round2(p / 100), source: "prev_close" };
+    }
+  }
+
+  return null;
+}
+
+function summarizeRawSampleValue(v) {
+  if (v === null) return null;
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "string") return `str(${v.length})`;
+  if (Array.isArray(v)) return `arr(${v.length})`;
+  if (typeof v === "object") return "obj";
+  return typeof v;
+}
+
+function buildQuotesDebugSummary(endpoint, queriedCount, payload) {
+  const sampleTopKeys = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? Object.keys(payload).slice(0, 8)
+    : (Array.isArray(payload) ? ["<array>"] : [typeof payload]);
+
+  const dataNode = payload && typeof payload === "object" && !Array.isArray(payload) && payload.data && typeof payload.data === "object"
+    ? payload.data
+    : payload;
+
+  let returnedKeysCount = 0;
+  let sampleEntryKeys = [];
+  const sampleRawValues = {};
+
+  if (dataNode && typeof dataNode === "object" && !Array.isArray(dataNode)) {
+    const keys = Object.keys(dataNode);
+    returnedKeysCount = keys.length;
+    const firstKey = keys.find((k) => dataNode[k] && typeof dataNode[k] === "object") ?? keys[0];
+    if (firstKey !== undefined) {
+      const sample = dataNode[firstKey];
+      if (sample && typeof sample === "object" && !Array.isArray(sample)) {
+        sampleEntryKeys = Object.keys(sample).slice(0, 12);
+        for (const k of ["last_trade_price", "prev_close_price", "ltp", "last_traded_price", "close", "open_price"]) {
+          if (Object.prototype.hasOwnProperty.call(sample, k)) {
+            sampleRawValues[k] = summarizeRawSampleValue(sample[k]);
+          }
+        }
+      } else {
+        sampleRawValues.value = summarizeRawSampleValue(sample);
+      }
+    }
+  } else if (Array.isArray(dataNode)) {
+    returnedKeysCount = dataNode.length;
+    const sample = dataNode[0];
+    if (sample && typeof sample === "object") {
+      sampleEntryKeys = Object.keys(sample).slice(0, 12);
+      for (const k of ["last_trade_price", "prev_close_price", "ltp", "last_traded_price", "close"]) {
+        if (Object.prototype.hasOwnProperty.call(sample, k)) {
+          sampleRawValues[k] = summarizeRawSampleValue(sample[k]);
+        }
+      }
+    }
+  }
+
+  return {
+    endpoint,
+    query_style: "repeated_i",
+    queried_count: queriedCount,
+    returned_keys_count: returnedKeysCount,
+    sample_top_keys: sampleTopKeys,
+    sample_entry_keys: sampleEntryKeys,
+    sample_raw_values: sampleRawValues,
+  };
+}
+
+/**
+ * Parse Sahi `/v1/marketdata/quotes` (or `/ltp`) response into
+ * Map<instrument_id, { price: number (INR), source: "ltp" | "prev_close" }>.
+ * Official response shape: `{ "data": { "12027": { "last_trade_price": 251000, "prev_close_price": 250200, ... } } }`.
+ */
+function parseQuotesResponse(payload, requestedIds) {
   const out = new Map();
   const idSet = new Set(requestedIds.map((id) => Number(id)));
 
@@ -504,16 +599,16 @@ function parseLtpResponse(payload, requestedIds) {
     for (const [k, v] of Object.entries(obj)) {
       const numId = Number(k);
       if (Number.isInteger(numId) && idSet.has(numId)) {
-        const paise = extractPaiseValue(v);
-        if (paise !== null && paise >= 0) {
-          out.set(numId, round2(paise / 100));
+        const best = extractBestQuotePrice(v);
+        if (best !== null) {
+          out.set(numId, best);
           foundAny = true;
         }
       } else if (v && typeof v === "object" && Number.isInteger(Number(v.instrument_id))) {
         const innerId = Number(v.instrument_id);
-        const paise = extractPaiseValue(v);
-        if (idSet.has(innerId) && paise !== null && paise >= 0) {
-          out.set(innerId, round2(paise / 100));
+        const best = extractBestQuotePrice(v);
+        if (idSet.has(innerId) && best !== null) {
+          out.set(innerId, best);
           foundAny = true;
         }
       }
@@ -528,9 +623,9 @@ function parseLtpResponse(payload, requestedIds) {
       if (!item || typeof item !== "object") continue;
       const itemId = Number(item.instrument_id ?? item.id);
       if (!Number.isInteger(itemId) || !idSet.has(itemId)) continue;
-      const paise = extractPaiseValue(item);
-      if (paise !== null && paise >= 0) {
-        out.set(itemId, round2(paise / 100));
+      const best = extractBestQuotePrice(item);
+      if (best !== null) {
+        out.set(itemId, best);
         foundAny = true;
       }
     }
@@ -543,6 +638,9 @@ function parseLtpResponse(payload, requestedIds) {
     if (Array.isArray(payload.data)) ingestArray(payload.data);
     else if (payload.data && typeof payload.data === "object") ingestMap(payload.data);
 
+    if (out.size === 0 && Array.isArray(payload.quotes)) ingestArray(payload.quotes);
+    else if (out.size === 0 && payload.quotes && typeof payload.quotes === "object") ingestMap(payload.quotes);
+
     if (out.size === 0 && Array.isArray(payload.prices)) ingestArray(payload.prices);
     else if (out.size === 0 && payload.prices && typeof payload.prices === "object") ingestMap(payload.prices);
 
@@ -550,27 +648,40 @@ function parseLtpResponse(payload, requestedIds) {
     else if (out.size === 0 && payload.ltp && typeof payload.ltp === "object") ingestMap(payload.ltp);
 
     if (out.size === 0 && Array.isArray(payload.items)) ingestArray(payload.items);
-    if (out.size === 0 && Array.isArray(payload.quotes)) ingestArray(payload.quotes);
-
     if (out.size === 0) ingestMap(payload);
   }
 
   return out;
 }
 
-async function fetchBatchLtp(env, rawIds) {
+const MARKETDATA_QUOTES_PATH = "/v1/marketdata/quotes";
+
+async function fetchBatchQuotes(env, rawIds) {
   const uniqueIds = [...new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
-  const result = new Map();
+  const prices = new Map();
+  let debug = {
+    endpoint: MARKETDATA_QUOTES_PATH,
+    query_style: "repeated_i",
+    queried_count: uniqueIds.length,
+    returned_keys_count: 0,
+    sample_top_keys: [],
+    sample_entry_keys: [],
+    sample_raw_values: {},
+  };
+
   for (let i = 0; i < uniqueIds.length; i += MAX_LTP_BATCH) {
     const chunk = uniqueIds.slice(i, i + MAX_LTP_BATCH);
     const qs = chunk.map((id) => `i=${encodeURIComponent(String(id))}`).join("&");
-    const payload = await sahiGetJson(env, `/v1/marketdata/ltp?${qs}`);
-    const parsed = parseLtpResponse(payload, chunk);
-    for (const [id, px] of parsed.entries()) {
-      result.set(id, px);
+    const payload = await sahiGetJson(env, `${MARKETDATA_QUOTES_PATH}?${qs}`);
+    if (i === 0) {
+      debug = buildQuotesDebugSummary(MARKETDATA_QUOTES_PATH, uniqueIds.length, payload);
+    }
+    const parsed = parseQuotesResponse(payload, chunk);
+    for (const [id, entry] of parsed.entries()) {
+      prices.set(id, entry);
     }
   }
-  return result;
+  return { prices, debug };
 }
 
 // ---------------------------------------------------------------------------
@@ -915,17 +1026,32 @@ async function handleQuotes(request, env) {
     if (c.future && c.future.id) idsToFetch.push(c.future.id);
   }
 
-  const ltpMap = idsToFetch.length ? await fetchBatchLtp(env, idsToFetch) : new Map();
+  const { prices: quoteMap } = idsToFetch.length
+    ? await fetchBatchQuotes(env, idsToFetch)
+    : { prices: new Map() };
   const quotes = {};
   for (const sym of symbols) {
     const c = contracts.get(sym);
     if (!c) {
-      quotes[sym] = { spot_ltp: null, futures_ltp: null, futures_symbol: null, expiry: null, dte: null, lot_size: null };
+      quotes[sym] = {
+        spot_ltp: null,
+        spot_price_source: null,
+        futures_ltp: null,
+        futures_price_source: null,
+        futures_symbol: null,
+        expiry: null,
+        dte: null,
+        lot_size: null,
+      };
       continue;
     }
+    const spotQ = c.spot ? quoteMap.get(c.spot.id) : null;
+    const futQ = c.future ? quoteMap.get(c.future.id) : null;
     quotes[sym] = {
-      spot_ltp: c.spot && ltpMap.has(c.spot.id) ? ltpMap.get(c.spot.id) : null,
-      futures_ltp: c.future && ltpMap.has(c.future.id) ? ltpMap.get(c.future.id) : null,
+      spot_ltp: spotQ ? spotQ.price : null,
+      spot_price_source: spotQ ? spotQ.source : null,
+      futures_ltp: futQ ? futQ.price : null,
+      futures_price_source: futQ ? futQ.source : null,
       futures_symbol: c.future ? c.future.symbol : null,
       expiry: c.expiry_date || null,
       dte: c.expiry_date ? computeDte(c.expiry_date, nowMs) : null,
@@ -981,15 +1107,16 @@ async function readMarginLtpCache(env, cacheKey, nowMs) {
   return null;
 }
 
-async function writeMarginLtpCache(env, cacheKey, queriedIds, ltpMap, nowMs) {
+async function writeMarginLtpCache(env, cacheKey, queriedIds, priceMap, debugSummary, nowMs) {
   const ltpById = {};
-  for (const [id, px] of ltpMap.entries()) {
-    ltpById[String(id)] = px;
+  for (const [id, qEntry] of priceMap.entries()) {
+    ltpById[String(id)] = qEntry;
   }
   const entry = {
     expires_at_ms: nowMs + MARGIN_LTP_TTL_SEC * 1000,
     queriedIds: [...new Set(queriedIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))],
     ltpById,
+    debug: debugSummary || null,
   };
   memMarginLtp.set(cacheKey, entry);
   try {
@@ -1049,7 +1176,8 @@ async function handleMargin(request, env) {
   const cached = await readMarginLtpCache(env, marginCacheKey, nowMs);
 
   let queriedIds = [];
-  let ltpMap = new Map();
+  let quoteMap = new Map();
+  let debugSummary = null;
   let cacheUsable = false;
   if (cached) {
     const cachedQueriedSet = new Set((cached.queriedIds || []).map(Number));
@@ -1059,10 +1187,14 @@ async function handleMargin(request, env) {
     if (hasBase) {
       cacheUsable = true;
       queriedIds = [...cachedQueriedSet];
+      debugSummary = cached.debug || null;
       for (const [k, v] of Object.entries(cached.ltpById || {})) {
         const numId = Number(k);
-        if (Number.isInteger(numId) && typeof v === "number" && Number.isFinite(v)) {
-          ltpMap.set(numId, v);
+        if (!Number.isInteger(numId)) continue;
+        if (typeof v === "number" && Number.isFinite(v)) {
+          quoteMap.set(numId, { price: v, source: "ltp" });
+        } else if (v && typeof v === "object" && typeof v.price === "number" && Number.isFinite(v.price)) {
+          quoteMap.set(numId, { price: v.price, source: v.source || "ltp" });
         }
       }
     }
@@ -1070,32 +1202,45 @@ async function handleMargin(request, env) {
 
   if (!cacheUsable && batchIds.length > 0) {
     queriedIds = [...new Set(batchIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-    ltpMap = await fetchBatchLtp(env, queriedIds);
-    await writeMarginLtpCache(env, marginCacheKey, queriedIds, ltpMap, nowMs);
+    const fetched = await fetchBatchQuotes(env, queriedIds);
+    quoteMap = fetched.prices;
+    debugSummary = fetched.debug;
+    await writeMarginLtpCache(env, marginCacheKey, queriedIds, quoteMap, debugSummary, nowMs);
   }
 
   const queriedIdSet = new Set(queriedIds);
-  const spotLtp = info.spot && ltpMap.has(info.spot.id) ? ltpMap.get(info.spot.id) : null;
-  const futuresLtp = info.future && ltpMap.has(info.future.id) ? ltpMap.get(info.future.id) : null;
+  const spotQuote = info.spot && quoteMap.has(info.spot.id) ? quoteMap.get(info.spot.id) : null;
+  const futQuote = info.future && quoteMap.has(info.future.id) ? quoteMap.get(info.future.id) : null;
+  const spotLtp = spotQuote ? spotQuote.price : null;
+  const spotPriceSource = spotQuote ? spotQuote.source : null;
+  const futuresLtp = futQuote ? futQuote.price : null;
+  const futuresPriceSource = futQuote ? futQuote.source : null;
 
   const atmRefPrice = spotLtp ?? strikeRefPrice ?? futuresLtp;
   const atmOpt = atmRefPrice !== null ? findNearestAtmOption(optionPool, atmRefPrice) : null;
 
   let optionLtp = null;
+  let optionPriceSource = null;
   if (atmOpt && atmOpt.id) {
-    if (ltpMap.has(atmOpt.id)) {
-      optionLtp = ltpMap.get(atmOpt.id);
+    if (quoteMap.has(atmOpt.id)) {
+      const optQuote = quoteMap.get(atmOpt.id);
+      optionLtp = optQuote.price;
+      optionPriceSource = optQuote.source;
     } else if (!queriedIdSet.has(Number(atmOpt.id))) {
       // Fallback ONLY when live Spot moved outside the pre-batched strike window
-      const fallbackMap = await fetchBatchLtp(env, [atmOpt.id]);
+      const fb = await fetchBatchQuotes(env, [atmOpt.id]);
       queriedIds.push(Number(atmOpt.id));
-      for (const [id, px] of fallbackMap.entries()) {
-        ltpMap.set(id, px);
+      for (const [id, qEntry] of fb.prices.entries()) {
+        quoteMap.set(id, qEntry);
       }
-      if (fallbackMap.has(atmOpt.id)) {
-        optionLtp = fallbackMap.get(atmOpt.id);
+      if (fb.prices.has(atmOpt.id)) {
+        const optQuote = fb.prices.get(atmOpt.id);
+        optionLtp = optQuote.price;
+        optionPriceSource = optQuote.source;
+      } else if (!debugSummary) {
+        debugSummary = fb.debug;
       }
-      await writeMarginLtpCache(env, marginCacheKey, queriedIds, ltpMap, Date.now());
+      await writeMarginLtpCache(env, marginCacheKey, queriedIds, quoteMap, debugSummary, Date.now());
     }
   }
 
@@ -1120,6 +1265,7 @@ async function handleMargin(request, env) {
         lot_size: optLotSize,
         entry_price: optionEntryPrice !== null && optionEntryPrice > 0 ? round2(optionEntryPrice) : null,
         ltp: optionLtp,
+        price_source: optionPriceSource,
         capital_required: optCapitalReq,
         running_pnl: optRunningPnl,
         running_pnl_pct: optRunningPnlPct,
@@ -1177,6 +1323,7 @@ async function handleMargin(request, env) {
         txn_type: isLong ? "BUY" : "SELL",
         lot_size: futLotSize,
         ltp: futuresLtp,
+        price_source: futuresPriceSource,
         contract_value: contractValue,
         est_margin: estMargin,
         margin_is_estimate: true,
@@ -1192,17 +1339,28 @@ async function handleMargin(request, env) {
       }
     : null;
 
-  return jsonResponse({
+  const missingAnyPrice =
+    spotLtp === null ||
+    (info.future && futuresLtp === null) ||
+    (atmOpt && optionLtp === null);
+
+  const responseBody = {
     ok: true,
     symbol,
     expiry: info.expiry_date || null,
     dte,
     lot_size: lotSize,
     spot_ltp: spotLtp,
+    spot_price_source: spotPriceSource,
     fetched_at: new Date().toISOString(),
     option: optionPayload,
     futures: futuresPayload,
-  });
+  };
+  if (missingAnyPrice && debugSummary) {
+    responseBody.debug = debugSummary;
+  }
+
+  return jsonResponse(responseBody);
 }
 
 // ---------------------------------------------------------------------------

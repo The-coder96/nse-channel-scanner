@@ -4409,10 +4409,25 @@
       `;
 
       document.getElementById("mgBody").innerHTML = `<div class="mg-grid">${optCardHtml}${futCardHtml}</div>`;
-      const synced = fmtIstTime(data.fetched_at);
-      document.getElementById("mgFootStatus").textContent = synced
-        ? `Spot ${inr(data.spot_ltp)} · Synced ${synced} IST · Read-only Market Data`
-        : "Read-only Sahi Market Data";
+      const allPricesNull =
+        data.spot_ltp == null &&
+        (!fut || fut.ltp == null) &&
+        (!opt || opt.ltp == null);
+      const footEl = document.getElementById("mgFootStatus");
+      if (allPricesNull && data.debug) {
+        const d = data.debug;
+        const entryKeys = Array.isArray(d.sample_entry_keys) ? d.sample_entry_keys.join(",") : "";
+        const topKeys = Array.isArray(d.sample_top_keys) ? d.sample_top_keys.join(",") : "";
+        const rawVals = d.sample_raw_values ? JSON.stringify(d.sample_raw_values) : "{}";
+        footEl.textContent =
+          `No prices returned (${d.endpoint || "?"} · ${d.query_style || "?"} · ${d.queried_count ?? 0}→${d.returned_keys_count ?? 0} keys · top:[${topKeys}] · entry:[${entryKeys}] · raw:${rawVals})`;
+      } else {
+        const synced = fmtIstTime(data.fetched_at);
+        const srcTag = data.spot_price_source === "prev_close" ? " · Prev Close" : "";
+        footEl.textContent = synced
+          ? `Spot ${inr(data.spot_ltp)}${srcTag} · Synced ${synced} IST · Read-only Market Data`
+          : "Read-only Sahi Market Data";
+      }
     }
 
     async function fetchMarginData() {
