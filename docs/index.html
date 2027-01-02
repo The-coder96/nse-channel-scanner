@@ -4377,7 +4377,20 @@
             <span class="mg-val">${esc(fut.lot_size ?? "—")}<span class="mg-sub">${inrWhole(fut.contract_value)}</span></span>
           </div>
           <div class="mg-row">
-            <span class="mg-lbl">Est. Margin (~${esc(fut.margin_rate_pct ?? 22)}%)<span class="mg-note">Estimate (~18.5% SPAN + 3.5% ELM)</span></span>
+            ${(() => {
+              const isExact = fut.margin_is_estimate === false;
+              if (isExact) {
+                const rateStr = Number.isFinite(Number(fut.margin_rate_pct)) ? `${Number(fut.margin_rate_pct).toFixed(1)}%` : "—";
+                const levStr = Number.isFinite(Number(fut.leverage)) && Number(fut.leverage) > 0 ? ` · ${Number(fut.leverage).toFixed(2)}x` : "";
+                const hasBreakdown = fut.span_margin != null && fut.elm_margin != null;
+                const subNote = hasBreakdown
+                  ? `SPAN ${inrWhole(fut.span_margin)} + ELM ${inrWhole(fut.elm_margin)}`
+                  : "Live NSE margin via Sahi";
+                return `<span class="mg-lbl">Exact Margin (${esc(rateStr + levStr)})<span class="mg-note">${subNote}</span></span>`;
+              }
+              const extraNote = fut.margin_note ? `<span class="mg-note">${esc(fut.margin_note)}</span>` : "";
+              return `<span class="mg-lbl">Est. Margin (~${esc(fut.margin_rate_pct ?? 22)}%)<span class="mg-note">Estimate (~18.5% SPAN + 3.5% ELM)</span>${extraNote}</span>`;
+            })()}
             <span class="mg-val">${inrWhole(fut.est_margin)}</span>
           </div>
           <div class="mg-row">

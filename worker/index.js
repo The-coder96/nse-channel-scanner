@@ -1,6 +1,6 @@
 /**
  * Cloudflare Worker backend for NSE Channel Scanner Dashboard.
- * Provides read-only Sahi Trade API integration (`scopes: ["marketdata.read"]`)
+ * Provides read-only Sahi Trade API integration (`marketdata.read`, plus optional `funds.read`)
  * behind a constant-time PIN gate (`X-Dashboard-Pin`).
  *
  * Required Cloudflare Worker runtime bindings (NEVER hardcode in git):
@@ -11,42 +11,50 @@
 
 const SAHI_AUTH_URL = "https://apis.sahi.com/api/v1/apikeys/token";
 const SAHI_API_BASE = "https://direct.sahi.com";
+const MARGINS_ORDER_PATH = "/v1/margins/order";
 const SCRIP_MASTER_URL = "https://assets.sahi.com/external/instruments.csv";
 const SAHI_USER_AGENT = "AlphaResearchDesk/1.0";
 
-const TOKEN_KV_KEY = "sahi:access_token:v1";
+const TOKEN_KV_KEY = "sahi:access_token:v2";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
 const QUOTES_KV_PREFIX = "sahi:quotes:v2:";
 const MARGIN_LTP_KV_PREFIX = "sahi:margin_q:v2:";
 const OPT_ENTRY_KV_PREFIX = "sahi:opt_entry:v2:";
+const MARGIN_ORDER_KV_PREFIX = "sahi:fut_margin:v1:";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKEN_BUFFER_MS = 5 * 60 * 1000;
 const QUOTES_TTL_SEC = 30;
 const MARGIN_LTP_TTL_SEC = 20;
+const MARGIN_ORDER_TTL_SEC = 30 * 60;
 const OPT_ENTRY_TTL_SEC = 7 * 24 * 60 * 60;
 const OPT_ENTRY_MISS_TTL_SEC = 24 * 60 * 60;
 const MAX_LTP_BATCH = 100;
 const MAX_CANDIDATE_STRIKES = 26;
 const LTP_MIN_INTERVAL_MS = 1150;
+const MARGIN_MIN_INTERVAL_MS = 220;
 const MAX_RETRY_AFTER_SEC = 5;
 const DEFAULT_RETRY_AFTER_MS = 1200;
 const MIN_ROLL_DTE = 5;
 const FUTURES_MARGIN_RATE_PCT = 22;
 const FUTURES_MARGIN_RATE = FUTURES_MARGIN_RATE_PCT / 100;
+const FUNDS_READ_NOTE = "Enable funds.read on Sahi key for exact SPAN+ELM";
 
 const UNCONFIGURED_MESSAGE = "Sahi API secrets not configured yet in Cloudflare";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 // Fast L1 isolate caches (KV remains the persistent L2 cache)
-let memToken = null; // { access_token: string, expires_at_ms: number }
+let memToken = null; // { access_token: string, expires_at_ms: number, scope: string }
 let lastLtpCallMs = 0;
 let nextLtpAllowedMs = 0;
+let lastMarginCallMs = 0;
+let nextMarginAllowedMs = 0;
 const memQuotes = new Map(); // key -> { expires_at_ms: number, payload: object }
 const memMarginLtp = new Map(); // key -> { expires_at_ms: number, queriedIds: number[], ltpById: object }
 const memOptEntry = new Map(); // key -> { expires_at_ms: number, found: boolean, entry_price: number | null, candle_ts: number | null }
+const memFutMargin = new Map(); // key -> { expires_at_ms: number, exact_margin: number, span_margin: number | null, elm_margin: number | null }
 
 // ---------------------------------------------------------------------------
 // Response & Security Helpers
@@ -327,17 +335,46 @@ async function buildUpstreamErrorMessage(res, label, env, extraSecrets = []) {
   return `${label} failed with HTTP ${res.status} [${metaParts.join("; ")}]${preview ? ` ${preview}` : ""}`;
 }
 
-async function getAccessToken(env, { forceRefresh = false } = {}) {
+function parseScopeSet(scopeStr) {
+  if (typeof scopeStr !== "string") return new Set();
+  return new Set(scopeStr.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean));
+}
+
+function tokenHasFundsRead(tokenEntry) {
+  if (!tokenEntry || typeof tokenEntry.scope !== "string" || !tokenEntry.scope.trim()) {
+    return true;
+  }
+  return parseScopeSet(tokenEntry.scope).has("funds.read");
+}
+
+async function mintAccessTokenWithScopes(env, keyId, secret, totp, scopes) {
+  return fetch(SAHI_AUTH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      "User-Agent": SAHI_USER_AGENT,
+    },
+    body: JSON.stringify({
+      key_id: keyId,
+      secret,
+      totp,
+      scopes,
+    }),
+  });
+}
+
+async function getAccessTokenEntry(env, { forceRefresh = false } = {}) {
   const nowMs = Date.now();
   if (!forceRefresh) {
     if (isTokenUsable(memToken, nowMs)) {
-      return memToken.access_token;
+      return memToken;
     }
     try {
       const kvToken = await env.SAHI_CACHE.get(TOKEN_KV_KEY, "json");
       if (isTokenUsable(kvToken, nowMs)) {
         memToken = kvToken;
-        return kvToken.access_token;
+        return kvToken;
       }
     } catch (_) {
       // Fall through to mint
@@ -349,20 +386,19 @@ async function getAccessToken(env, { forceRefresh = false } = {}) {
   const totpSecret = env.SAHI_TOTP_SECRET.trim();
   const totp = await generateTotp(totpSecret, nowMs);
 
-  const mintRes = await fetch(SAHI_AUTH_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-      "User-Agent": SAHI_USER_AGENT,
-    },
-    body: JSON.stringify({
-      key_id: keyId,
-      secret,
-      totp,
-      scopes: ["marketdata.read"],
-    }),
-  });
+  let requestedScopes = ["marketdata.read", "funds.read"];
+  let mintRes = await mintAccessTokenWithScopes(env, keyId, secret, totp, requestedScopes);
+
+  // If the Sahi key is Market-data-only (lacks funds.read), fall back once to marketdata.read
+  // so quotes, candles, and the Margin modal never break.
+  if (!mintRes.ok && (mintRes.status === 400 || mintRes.status === 403 || mintRes.status === 422)) {
+    const errText = await mintRes.clone().text().catch(() => "");
+    if (/scope|funds\.read|not allowed|insufficient|forbidden/i.test(errText)) {
+      try { await mintRes.text(); } catch (_) {}
+      requestedScopes = ["marketdata.read"];
+      mintRes = await mintAccessTokenWithScopes(env, keyId, secret, totp, requestedScopes);
+    }
+  }
 
   if (!mintRes.ok) {
     const errMsg = await buildUpstreamErrorMessage(mintRes, "Sahi auth", env, [totp]);
@@ -388,9 +424,14 @@ async function getAccessToken(env, { forceRefresh = false } = {}) {
     expiresAtMs = getNext0600IstMs(nowMs);
   }
 
+  const grantedScope = typeof data.scope === "string" && data.scope.trim()
+    ? data.scope.trim()
+    : requestedScopes.join(" ");
+
   const entry = {
     access_token: data.access_token,
     expires_at_ms: expiresAtMs,
+    scope: grantedScope,
   };
   memToken = entry;
 
@@ -401,6 +442,11 @@ async function getAccessToken(env, { forceRefresh = false } = {}) {
     // Non-fatal: keep L1 token active for this isolate
   }
 
+  return entry;
+}
+
+async function getAccessToken(env, opts) {
+  const entry = await getAccessTokenEntry(env, opts);
   return entry.access_token;
 }
 
@@ -415,6 +461,18 @@ async function waitForLtpSlot() {
   const waitMs = Math.max(0, target - now);
   const slotStart = now + waitMs;
   nextLtpAllowedMs = slotStart + LTP_MIN_INTERVAL_MS;
+  if (waitMs > 0) {
+    await sleep(waitMs);
+  }
+}
+
+async function waitForMarginSlot() {
+  const now = Date.now();
+  const minFromLast = lastMarginCallMs > 0 ? lastMarginCallMs + MARGIN_MIN_INTERVAL_MS : 0;
+  const target = Math.max(nextMarginAllowedMs, minFromLast);
+  const waitMs = Math.max(0, target - now);
+  const slotStart = now + waitMs;
+  nextMarginAllowedMs = slotStart + MARGIN_MIN_INTERVAL_MS;
   if (waitMs > 0) {
     await sleep(waitMs);
   }
@@ -478,6 +536,71 @@ async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetri
   }
 
   return res.json();
+}
+
+async function sahiPostJson(env, path, body, { retried = false, rateLimitRetried = false } = {}) {
+  const isMarginRoute = path.startsWith("/v1/margins/");
+  if (isMarginRoute) {
+    await waitForMarginSlot();
+    lastMarginCallMs = Date.now();
+  }
+
+  const token = await getAccessToken(env, { forceRefresh: false });
+  const res = await fetch(`${SAHI_API_BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      "User-Agent": SAHI_USER_AGENT,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (res.status === 401 && !retried) {
+    await clearCachedToken(env);
+    await getAccessToken(env, { forceRefresh: true });
+    return sahiPostJson(env, path, body, { retried: true, rateLimitRetried });
+  }
+
+  if (res.status === 429 && isMarginRoute && !rateLimitRetried) {
+    const rawRetry = (res.headers.get("retry-after") || "").trim();
+    let delayMs = DEFAULT_RETRY_AFTER_MS;
+    if (/^\d+$/.test(rawRetry)) {
+      const retrySec = Number(rawRetry);
+      if (retrySec > MAX_RETRY_AFTER_SEC) {
+        const errMsg = await buildUpstreamErrorMessage(res, `Sahi API ${path}`, env, [token]);
+        const err = new Error(errMsg);
+        err.status = res.status;
+        throw err;
+      }
+      delayMs = retrySec * 1000 + 150;
+    }
+    try { await res.text(); } catch (_) {}
+    const retryAt = Date.now() + delayMs;
+    lastMarginCallMs = retryAt - MARGIN_MIN_INTERVAL_MS;
+    nextMarginAllowedMs = retryAt;
+    await sleep(delayMs);
+    return sahiPostJson(env, path, body, { retried, rateLimitRetried: true });
+  }
+
+  if (!res.ok) {
+    const errMsg = await buildUpstreamErrorMessage(res, `Sahi API ${path}`, env, [token]);
+    const err = new Error(errMsg);
+    err.status = res.status;
+    throw err;
+  }
+
+  return res.json();
+}
+
+function toNonNegativePaise(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
 }
 
 function toPositivePaise(v) {
@@ -1322,6 +1445,100 @@ function buildMarginCandidateOptions(optionPool, isOpen, entry, refPriceInput, m
   return selectCandidateOptions(optionPool, pivot, maxTotal);
 }
 
+async function fetchExactFuturesMargin(env, { symbol, futuresSymbol, txnType, qty, anchorPrice }) {
+  const pricePaise = Math.round(anchorPrice * 100);
+  if (!Number.isInteger(pricePaise) || pricePaise <= 0 || !Number.isInteger(qty) || qty <= 0) {
+    return { ok: false, margin_note: null };
+  }
+
+  const nowMs = Date.now();
+  const cacheKey = `${MARGIN_ORDER_KV_PREFIX}${symbol}:${futuresSymbol}:${txnType}:${qty}:${pricePaise}`;
+
+  const mem = memFutMargin.get(cacheKey);
+  if (mem && nowMs < mem.expires_at_ms && mem.exact_margin > 0) {
+    return {
+      ok: true,
+      exact_margin: mem.exact_margin,
+      span_margin: mem.span_margin,
+      elm_margin: mem.elm_margin,
+    };
+  }
+
+  try {
+    const kvHit = await env.SAHI_CACHE.get(cacheKey, "json");
+    if (kvHit && nowMs < kvHit.expires_at_ms && Number(kvHit.exact_margin) > 0) {
+      memFutMargin.set(cacheKey, kvHit);
+      return {
+        ok: true,
+        exact_margin: kvHit.exact_margin,
+        span_margin: kvHit.span_margin ?? null,
+        elm_margin: kvHit.elm_margin ?? null,
+      };
+    }
+  } catch (_) {}
+
+  // Check cached token scope before calling so Market-data-only keys fail fast with zero extra API calls
+  try {
+    const tokenEntry = await getAccessTokenEntry(env, { forceRefresh: false });
+    if (!tokenHasFundsRead(tokenEntry)) {
+      return { ok: false, status: 403, margin_note: FUNDS_READ_NOTE };
+    }
+  } catch (err) {
+    console.error("[sahi-worker] token check before margin failed:", err && err.message ? err.message : String(err));
+    return { ok: false, status: err ? err.status : null, margin_note: null };
+  }
+
+  try {
+    const payload = await sahiPostJson(env, MARGINS_ORDER_PATH, {
+      exchange_segment: "NFO",
+      symbol: futuresSymbol,
+      txn_type: txnType,
+      qty,
+      order_type: "LMT",
+      product: "M",
+      validity: "DAY",
+      price: pricePaise,
+    });
+
+    const reqPaise = toPositivePaise(
+      payload && (payload.required_margin ?? payload.total_margin ?? payload.margin)
+    );
+    if (reqPaise === null) {
+      return { ok: false, margin_note: null };
+    }
+
+    const spanPaise = toNonNegativePaise(payload && (payload.span_margin ?? payload.span));
+    const elmPaise = toNonNegativePaise(
+      payload && (payload.elm_margin ?? payload.exposure_margin ?? payload.exposure)
+    );
+
+    const record = {
+      exact_margin: Math.round(reqPaise / 100),
+      span_margin: spanPaise !== null ? Math.round(spanPaise / 100) : null,
+      elm_margin: elmPaise !== null ? Math.round(elmPaise / 100) : null,
+      expires_at_ms: Date.now() + MARGIN_ORDER_TTL_SEC * 1000,
+    };
+
+    memFutMargin.set(cacheKey, record);
+    try {
+      await env.SAHI_CACHE.put(cacheKey, JSON.stringify(record), { expirationTtl: MARGIN_ORDER_TTL_SEC });
+    } catch (_) {}
+
+    return {
+      ok: true,
+      exact_margin: record.exact_margin,
+      span_margin: record.span_margin,
+      elm_margin: record.elm_margin,
+    };
+  } catch (err) {
+    console.error("[sahi-worker] /v1/margins/order failed:", err && err.message ? err.message : String(err));
+    if (err && err.status === 403) {
+      return { ok: false, status: 403, margin_note: FUNDS_READ_NOTE };
+    }
+    return { ok: false, status: err ? err.status : null, margin_note: null };
+  }
+}
+
 async function handleMargin(request, env) {
   let body;
   try {
@@ -1528,13 +1745,41 @@ async function handleMargin(request, env) {
       }
     : null;
 
-  // Futures payload (~22% SPAN + ELM estimate):
-  // - Open Positions anchor contract_value & est_margin strictly to breakout `entry`
+  // Futures payload: exact live margin via POST /v1/margins/order (falling back to ~22% estimate)
+  // - Open Positions anchor contract_value & margin strictly to breakout `entry`
   // - Active Radar uses live Futures LTP (falling back to Spot / entry)
   const futLotSize = (info.future && info.future.lot_size) || lotSize;
   const futAnchor = isOpen && entry !== null ? entry : (futuresLtp ?? spotLtp ?? entry);
   const contractValue = futAnchor !== null && futLotSize ? Math.round(futAnchor * futLotSize) : null;
-  const estMargin = contractValue !== null ? Math.round(contractValue * FUTURES_MARGIN_RATE) : null;
+  let estMargin = contractValue !== null ? Math.round(contractValue * FUTURES_MARGIN_RATE) : null;
+  let marginIsEstimate = true;
+  let spanMargin = null;
+  let elmMargin = null;
+  let marginRatePct = FUTURES_MARGIN_RATE_PCT;
+  let leverage = null;
+  let marginNote = null;
+
+  if (info.future && futLotSize && futAnchor !== null && futAnchor > 0 && contractValue !== null) {
+    const exactRes = await fetchExactFuturesMargin(env, {
+      symbol,
+      futuresSymbol: info.future.symbol,
+      txnType: isLong ? "B" : "S",
+      qty: futLotSize,
+      anchorPrice: futAnchor,
+    });
+    if (exactRes.ok && exactRes.exact_margin > 0) {
+      estMargin = exactRes.exact_margin;
+      marginIsEstimate = false;
+      spanMargin = exactRes.span_margin;
+      elmMargin = exactRes.elm_margin;
+      marginRatePct = contractValue > 0 ? round2((estMargin / contractValue) * 100) : null;
+      leverage = estMargin > 0 ? round2(contractValue / estMargin) : null;
+      marginNote = null;
+    } else if (exactRes.margin_note) {
+      marginNote = exactRes.margin_note;
+    }
+  }
+
   const dirSign = isLong ? 1 : -1;
 
   const pctOfMargin = (amt) => {
@@ -1584,8 +1829,12 @@ async function handleMargin(request, env) {
         price_source: futuresPriceSource,
         contract_value: contractValue,
         est_margin: estMargin,
-        margin_is_estimate: true,
-        margin_rate_pct: FUTURES_MARGIN_RATE_PCT,
+        margin_is_estimate: marginIsEstimate,
+        span_margin: spanMargin,
+        elm_margin: elmMargin,
+        margin_rate_pct: marginRatePct,
+        leverage,
+        margin_note: marginNote,
         running_pnl: futRunningPnl,
         running_pnl_pct: futRunningPnlPct,
         sl_risk: slRisk,
