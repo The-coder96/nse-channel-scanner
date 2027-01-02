@@ -1,0 +1,1027 @@
+/**
+ * Cloudflare Worker backend for NSE Channel Scanner Dashboard.
+ * Provides read-only Sahi Trade API integration (`scopes: ["marketdata.read"]`)
+ * behind a constant-time PIN gate (`X-Dashboard-Pin`).
+ *
+ * Required Cloudflare Worker runtime bindings (NEVER hardcode in git):
+ *   Secrets: SAHI_KEY_ID, SAHI_SECRET, SAHI_TOTP_SECRET, DASHBOARD_PIN
+ *   KV:      SAHI_CACHE
+ *   Assets:  ASSETS (serves ./docs)
+ */
+
+const SAHI_AUTH_URL = "https://apis.sahi.com/api/v1/apikeys/token";
+const SAHI_API_BASE = "https://direct.sahi.com";
+const SCRIP_MASTER_URL = "https://assets.sahi.com/external/instruments.csv";
+
+const TOKEN_KV_KEY = "sahi:access_token:v1";
+const SYM_KV_PREFIX = "sahi:sym:v1:";
+const QUOTES_KV_PREFIX = "sahi:quotes:v1:";
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const TOKEN_BUFFER_MS = 5 * 60 * 1000;
+const QUOTES_TTL_SEC = 30;
+const MAX_LTP_BATCH = 100;
+const MIN_ROLL_DTE = 5;
+const FUTURES_MARGIN_RATE_PCT = 22;
+const FUTURES_MARGIN_RATE = FUTURES_MARGIN_RATE_PCT / 100;
+
+const UNCONFIGURED_MESSAGE = "Sahi API secrets not configured yet in Cloudflare";
+
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+// Fast L1 isolate caches (KV remains the persistent L2 cache)
+let memToken = null; // { access_token: string, expires_at_ms: number }
+const memQuotes = new Map(); // key -> { expires_at_ms: number, payload: object }
+
+// ---------------------------------------------------------------------------
+// Response & Security Helpers
+// ---------------------------------------------------------------------------
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    },
+  });
+}
+
+function unconfiguredResponse() {
+  return jsonResponse({
+    ok: false,
+    configured: false,
+    message: UNCONFIGURED_MESSAGE,
+  }, 200);
+}
+
+function hasKvBinding(env) {
+  return Boolean(
+    env &&
+    env.SAHI_CACHE &&
+    typeof env.SAHI_CACHE.get === "function" &&
+    typeof env.SAHI_CACHE.put === "function" &&
+    typeof env.SAHI_CACHE.delete === "function"
+  );
+}
+
+function hasSahiBindings(env) {
+  return Boolean(
+    env &&
+    typeof env.SAHI_KEY_ID === "string" && env.SAHI_KEY_ID.trim() &&
+    typeof env.SAHI_SECRET === "string" && env.SAHI_SECRET.trim() &&
+    typeof env.SAHI_TOTP_SECRET === "string" && env.SAHI_TOTP_SECRET.trim() &&
+    hasKvBinding(env)
+  );
+}
+
+function hasPinBinding(env) {
+  return Boolean(env && typeof env.DASHBOARD_PIN === "string" && env.DASHBOARD_PIN.trim());
+}
+
+/**
+ * Constant-time string comparison using SHA-256 digests so length differences
+ * never leak timing information.
+ */
+async function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(String(a ?? ""))),
+    crypto.subtle.digest("SHA-256", enc.encode(String(b ?? ""))),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
+// ---------------------------------------------------------------------------
+// Time (IST) Helpers
+// ---------------------------------------------------------------------------
+
+function getNext0600IstMs(nowMs = Date.now()) {
+  const ist = new Date(nowMs + IST_OFFSET_MS);
+  const y = ist.getUTCFullYear();
+  const m = ist.getUTCMonth();
+  const d = ist.getUTCDate();
+  const h = ist.getUTCHours();
+  const targetDay = h < 6 ? d : d + 1;
+  return Date.UTC(y, m, targetDay, 6, 0, 0) - IST_OFFSET_MS;
+}
+
+function getTodayIstDayUtcMs(nowMs = Date.now()) {
+  const ist = new Date(nowMs + IST_OFFSET_MS);
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+}
+
+function getTtlUntil0600IstSec(nowMs = Date.now(), bufferMs = TOKEN_BUFFER_MS) {
+  const targetMs = getNext0600IstMs(nowMs) - bufferMs;
+  const sec = Math.floor((targetMs - nowMs) / 1000);
+  // Cloudflare KV requires expirationTtl >= 60
+  return Math.max(60, sec);
+}
+
+function parseDdMmYyyyUtcMs(str) {
+  const m = String(str || "").trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (!m) return null;
+  const dd = Number(m[1]);
+  const mm = Number(m[2]);
+  const yyyy = Number(m[3]);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+  return Date.UTC(yyyy, mm - 1, dd);
+}
+
+function computeDte(expiryDateStr, nowMs = Date.now()) {
+  const expUtcMs = parseDdMmYyyyUtcMs(expiryDateStr);
+  if (expUtcMs === null) return null;
+  return Math.round((expUtcMs - getTodayIstDayUtcMs(nowMs)) / DAY_MS);
+}
+
+// ---------------------------------------------------------------------------
+// RFC 6238 TOTP (Web Crypto HMAC-SHA1)
+// ---------------------------------------------------------------------------
+
+function base32Decode(input) {
+  const cleaned = String(input || "").toUpperCase().replace(/[\s=-]+/g, "");
+  if (!cleaned) {
+    throw new Error("TOTP secret is empty");
+  }
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(cleaned[i]);
+    if (idx === -1) {
+      throw new Error("Invalid Base32 character in TOTP secret");
+    }
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+async function generateTotp(base32Secret, timestampMs = Date.now(), stepSec = 30) {
+  const keyBytes = base32Decode(base32Secret);
+  const counter = Math.floor(timestampMs / 1000 / stepSec);
+  const counterBuf = new ArrayBuffer(8);
+  const view = new DataView(counterBuf);
+  view.setUint32(0, Math.floor(counter / 0x100000000), false);
+  view.setUint32(4, counter >>> 0, false);
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, counterBuf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const codeInt =
+    ((sig[offset] & 0x7f) << 24) |
+    ((sig[offset + 1] & 0xff) << 16) |
+    ((sig[offset + 2] & 0xff) << 8) |
+    (sig[offset + 3] & 0xff);
+  return String(codeInt % 1_000_000).padStart(6, "0");
+}
+
+// ---------------------------------------------------------------------------
+// Sahi Auth & Market Data Client
+// ---------------------------------------------------------------------------
+
+function isTokenUsable(entry, nowMs = Date.now()) {
+  return Boolean(
+    entry &&
+    typeof entry.access_token === "string" &&
+    entry.access_token &&
+    typeof entry.expires_at_ms === "number" &&
+    entry.expires_at_ms - nowMs > TOKEN_BUFFER_MS
+  );
+}
+
+async function clearCachedToken(env) {
+  memToken = null;
+  if (hasKvBinding(env)) {
+    try {
+      await env.SAHI_CACHE.delete(TOKEN_KV_KEY);
+    } catch (_) {
+      // Ignore transient KV delete failure
+    }
+  }
+}
+
+async function getAccessToken(env, { forceRefresh = false } = {}) {
+  const nowMs = Date.now();
+  if (!forceRefresh) {
+    if (isTokenUsable(memToken, nowMs)) {
+      return memToken.access_token;
+    }
+    try {
+      const kvToken = await env.SAHI_CACHE.get(TOKEN_KV_KEY, "json");
+      if (isTokenUsable(kvToken, nowMs)) {
+        memToken = kvToken;
+        return kvToken.access_token;
+      }
+    } catch (_) {
+      // Fall through to mint
+    }
+  }
+
+  const totp = await generateTotp(env.SAHI_TOTP_SECRET, nowMs);
+  const mintRes = await fetch(SAHI_AUTH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+    },
+    body: JSON.stringify({
+      key_id: env.SAHI_KEY_ID.trim(),
+      secret: env.SAHI_SECRET.trim(),
+      totp,
+      scopes: ["marketdata.read"],
+    }),
+  });
+
+  if (!mintRes.ok) {
+    let errHint = "";
+    try {
+      const errBody = await mintRes.json();
+      if (errBody && (errBody.code || errBody.message)) {
+        errHint = ` (${errBody.code || "ERR"}: ${String(errBody.message || "").slice(0, 120)})`;
+      }
+    } catch (_) {}
+    throw new Error(`Sahi auth failed with HTTP ${mintRes.status}${errHint}`);
+  }
+
+  const data = await mintRes.json();
+  if (!data || typeof data.access_token !== "string" || !data.access_token) {
+    throw new Error("Sahi auth response missing access_token");
+  }
+
+  let expiresAtMs = null;
+  if (typeof data.expires_at === "string") {
+    const parsed = Date.parse(data.expires_at);
+    if (Number.isFinite(parsed)) expiresAtMs = parsed;
+  }
+  if (expiresAtMs === null && Number.isFinite(Number(data.expires_in))) {
+    expiresAtMs = nowMs + Number(data.expires_in) * 1000;
+  }
+  if (expiresAtMs === null) {
+    expiresAtMs = getNext0600IstMs(nowMs);
+  }
+
+  const entry = {
+    access_token: data.access_token,
+    expires_at_ms: expiresAtMs,
+  };
+  memToken = entry;
+
+  const ttlSec = Math.max(60, Math.floor((expiresAtMs - nowMs - TOKEN_BUFFER_MS) / 1000));
+  try {
+    await env.SAHI_CACHE.put(TOKEN_KV_KEY, JSON.stringify(entry), { expirationTtl: ttlSec });
+  } catch (_) {
+    // Non-fatal: keep L1 token active for this isolate
+  }
+
+  return entry.access_token;
+}
+
+async function sahiGetJson(env, pathWithQuery, { retried = false } = {}) {
+  const token = await getAccessToken(env, { forceRefresh: false });
+  const res = await fetch(`${SAHI_API_BASE}${pathWithQuery}`, {
+    method: "GET",
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Accept": "application/json",
+    },
+  });
+
+  if (res.status === 401 && !retried) {
+    await clearCachedToken(env);
+    await getAccessToken(env, { forceRefresh: true });
+    return sahiGetJson(env, pathWithQuery, { retried: true });
+  }
+
+  if (!res.ok) {
+    let errHint = "";
+    try {
+      const errBody = await res.json();
+      if (errBody && (errBody.code || errBody.message)) {
+        errHint = ` (${errBody.code || "ERR"}: ${String(errBody.message || "").slice(0, 120)})`;
+      }
+    } catch (_) {}
+    const err = new Error(`Sahi API ${pathWithQuery.split("?")[0]} failed with HTTP ${res.status}${errHint}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  return res.json();
+}
+
+function extractPaiseValue(node) {
+  if (typeof node === "number" && Number.isFinite(node)) return node;
+  if (typeof node === "string" && node.trim() !== "" && Number.isFinite(Number(node))) {
+    return Number(node);
+  }
+  if (node && typeof node === "object") {
+    for (const k of ["ltp", "last_price", "last_traded_price", "price"]) {
+      const v = node[k];
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+      if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) {
+        return Number(v);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse Sahi `/v1/marketdata/ltp` response into Map<instrument_id, priceInINR>.
+ * Sahi returns prices in integer paise (divide by 100 for INR).
+ */
+function parseLtpResponse(payload, requestedIds) {
+  const out = new Map();
+  const idSet = new Set(requestedIds.map((id) => Number(id)));
+
+  const ingestMap = (obj) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    let foundAny = false;
+    for (const [k, v] of Object.entries(obj)) {
+      const numId = Number(k);
+      if (Number.isInteger(numId) && idSet.has(numId)) {
+        const paise = extractPaiseValue(v);
+        if (paise !== null && paise >= 0) {
+          out.set(numId, round2(paise / 100));
+          foundAny = true;
+        }
+      } else if (v && typeof v === "object" && Number.isInteger(Number(v.instrument_id))) {
+        const innerId = Number(v.instrument_id);
+        const paise = extractPaiseValue(v);
+        if (idSet.has(innerId) && paise !== null && paise >= 0) {
+          out.set(innerId, round2(paise / 100));
+          foundAny = true;
+        }
+      }
+    }
+    return foundAny;
+  };
+
+  const ingestArray = (arr) => {
+    if (!Array.isArray(arr)) return false;
+    let foundAny = false;
+    for (const item of arr) {
+      if (!item || typeof item !== "object") continue;
+      const itemId = Number(item.instrument_id ?? item.id);
+      if (!Number.isInteger(itemId) || !idSet.has(itemId)) continue;
+      const paise = extractPaiseValue(item);
+      if (paise !== null && paise >= 0) {
+        out.set(itemId, round2(paise / 100));
+        foundAny = true;
+      }
+    }
+    return foundAny;
+  };
+
+  if (Array.isArray(payload)) {
+    ingestArray(payload);
+  } else if (payload && typeof payload === "object") {
+    if (Array.isArray(payload.data)) ingestArray(payload.data);
+    else if (payload.data && typeof payload.data === "object") ingestMap(payload.data);
+
+    if (out.size === 0 && Array.isArray(payload.prices)) ingestArray(payload.prices);
+    else if (out.size === 0 && payload.prices && typeof payload.prices === "object") ingestMap(payload.prices);
+
+    if (out.size === 0 && Array.isArray(payload.ltp)) ingestArray(payload.ltp);
+    else if (out.size === 0 && payload.ltp && typeof payload.ltp === "object") ingestMap(payload.ltp);
+
+    if (out.size === 0 && Array.isArray(payload.items)) ingestArray(payload.items);
+    if (out.size === 0 && Array.isArray(payload.quotes)) ingestArray(payload.quotes);
+
+    if (out.size === 0) ingestMap(payload);
+  }
+
+  return out;
+}
+
+async function fetchBatchLtp(env, rawIds) {
+  const uniqueIds = [...new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+  const result = new Map();
+  for (let i = 0; i < uniqueIds.length; i += MAX_LTP_BATCH) {
+    const chunk = uniqueIds.slice(i, i + MAX_LTP_BATCH);
+    const qs = chunk.map((id) => `i=${encodeURIComponent(String(id))}`).join("&");
+    const payload = await sahiGetJson(env, `/v1/marketdata/ltp?${qs}`);
+    const parsed = parseLtpResponse(payload, chunk);
+    for (const [id, px] of parsed.entries()) {
+      result.set(id, px);
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Scrip Master Streaming Lookup & KV Cache
+// ---------------------------------------------------------------------------
+
+function normalizeSymbol(sym) {
+  return String(sym || "")
+    .trim()
+    .toUpperCase()
+    .replace(/^NSE:/, "")
+    .replace(/-EQ$/, "");
+}
+
+function parseCsvLine(line) {
+  const fields = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === "\"") {
+        if (i + 1 < line.length && line[i + 1] === "\"") {
+          cur += "\"";
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === "\"") {
+      inQuotes = true;
+    } else if (ch === ",") {
+      fields.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
+
+function selectActiveExpiry(expiryStrings, nowMs = Date.now()) {
+  const todayUtc = getTodayIstDayUtcMs(nowMs);
+  const candidates = [];
+  for (const expStr of expiryStrings) {
+    const expMs = parseDdMmYyyyUtcMs(expStr);
+    if (expMs === null) continue;
+    const dte = Math.round((expMs - todayUtc) / DAY_MS);
+    if (dte >= 0) {
+      candidates.push({ expStr, expMs, dte });
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.expMs - b.expMs);
+  // If nearest monthly expiry has DTE <= 5, roll to the next month's expiry
+  const rolled = candidates.find((c) => c.dte > MIN_ROLL_DTE);
+  return rolled ? rolled.expStr : candidates[candidates.length - 1].expStr;
+}
+
+function buildCompactSymbolEntry(symbol, bucket, nowMs = Date.now()) {
+  const allExps = new Set([
+    ...bucket.futuresByExp.keys(),
+    ...bucket.optionsByExp.keys(),
+  ]);
+  const chosenExp = selectActiveExpiry(allExps, nowMs);
+  const fut = chosenExp ? (bucket.futuresByExp.get(chosenExp) || null) : null;
+  const optGroup = chosenExp ? (bucket.optionsByExp.get(chosenExp) || { calls: [], puts: [] }) : { calls: [], puts: [] };
+  optGroup.calls.sort((a, b) => a[1] - b[1]);
+  optGroup.puts.sort((a, b) => a[1] - b[1]);
+
+  const lotSize = (fut && fut.lot_size > 0)
+    ? fut.lot_size
+    : ((optGroup.calls[0] && optGroup.calls[0][3]) || (optGroup.puts[0] && optGroup.puts[0][3]) || null);
+
+  return {
+    symbol,
+    spot: bucket.spot || null,
+    expiry_date: chosenExp || null,
+    lot_size: lotSize,
+    future: fut,
+    calls: optGroup.calls, // [id, strike, symbol, lot_size]
+    puts: optGroup.puts,   // [id, strike, symbol, lot_size]
+  };
+}
+
+/**
+ * Stream-scan Sahi's daily scrip-master CSV once for all missing symbols.
+ */
+async function scanScripMasterForSymbols(targetSymbols) {
+  const wanted = [...new Set(targetSymbols.map(normalizeSymbol).filter(Boolean))];
+  const buckets = new Map();
+  for (const sym of wanted) {
+    buckets.set(sym, {
+      spot: null,
+      futuresByExp: new Map(),
+      optionsByExp: new Map(),
+    });
+  }
+  if (!wanted.length) return new Map();
+
+  const res = await fetch(SCRIP_MASTER_URL, { method: "GET" });
+  if (!res.ok || !res.body) {
+    throw new Error(`Failed to fetch Sahi scrip master (HTTP ${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let remainder = "";
+  let colIdx = null;
+
+  const processLine = (rawLine) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (!line) return;
+
+    if (!colIdx) {
+      const headers = parseCsvLine(line);
+      colIdx = {};
+      for (let i = 0; i < headers.length; i++) {
+        colIdx[headers[i].trim()] = i;
+      }
+      return;
+    }
+
+    // Fast path: skip lines that cannot possibly match any requested symbol
+    let maybeMatch = false;
+    for (let i = 0; i < wanted.length; i++) {
+      if (line.includes(wanted[i])) {
+        maybeMatch = true;
+        break;
+      }
+    }
+    if (!maybeMatch) return;
+
+    const cols = parseCsvLine(line);
+    const get = (name) => {
+      const idx = colIdx[name];
+      return idx !== undefined && idx < cols.length ? cols[idx].trim() : "";
+    };
+
+    const segment = get("segment");
+    const instType = get("instrument_type");
+    const id = Number(get("id"));
+    if (!Number.isInteger(id) || id <= 0) return;
+
+    if (segment === "NSE" && instType === "STK") {
+      const sym = get("symbol").toUpperCase();
+      const bucket = buckets.get(sym);
+      if (!bucket) return;
+      const series = get("series").toUpperCase();
+      if (!bucket.spot || series === "EQ") {
+        bucket.spot = {
+          id,
+          symbol: get("symbol"),
+          lot_size: Number(get("lot_size")) || 1,
+        };
+      }
+      return;
+    }
+
+    if (segment === "NFO" && (instType === "FUTSTK" || instType === "OPTSTK")) {
+      const underlying = get("underlying_symbol").toUpperCase();
+      const bucket = buckets.get(underlying);
+      if (!bucket) return;
+      const expiryDate = get("expiry_date");
+      if (!expiryDate || parseDdMmYyyyUtcMs(expiryDate) === null) return;
+      const lotSize = Number(get("lot_size")) || 0;
+      const contractSymbol = get("symbol");
+
+      if (instType === "FUTSTK") {
+        bucket.futuresByExp.set(expiryDate, {
+          id,
+          symbol: contractSymbol,
+          expiry_date: expiryDate,
+          lot_size: lotSize,
+        });
+      } else {
+        const optType = get("option_type").toUpperCase();
+        if (optType !== "CE" && optType !== "PE") return;
+        const strike = Number(get("strike_price"));
+        if (!Number.isFinite(strike) || strike <= 0) return;
+        let grp = bucket.optionsByExp.get(expiryDate);
+        if (!grp) {
+          grp = { calls: [], puts: [] };
+          bucket.optionsByExp.set(expiryDate, grp);
+        }
+        const tuple = [id, strike, contractSymbol, lotSize];
+        if (optType === "CE") grp.calls.push(tuple);
+        else grp.puts.push(tuple);
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    remainder += decoder.decode(value, { stream: true });
+    let nlIdx = remainder.indexOf("\n");
+    while (nlIdx !== -1) {
+      processLine(remainder.slice(0, nlIdx));
+      remainder = remainder.slice(nlIdx + 1);
+      nlIdx = remainder.indexOf("\n");
+    }
+  }
+  remainder += decoder.decode();
+  if (remainder.trim()) {
+    processLine(remainder);
+  }
+
+  const nowMs = Date.now();
+  const out = new Map();
+  for (const [sym, bucket] of buckets.entries()) {
+    out.set(sym, buildCompactSymbolEntry(sym, bucket, nowMs));
+  }
+  return out;
+}
+
+async function getContractsForSymbols(env, rawSymbols) {
+  const symbols = [...new Set(rawSymbols.map(normalizeSymbol).filter(Boolean))];
+  const result = new Map();
+  const missing = [];
+
+  await Promise.all(
+    symbols.map(async (sym) => {
+      try {
+        const cached = await env.SAHI_CACHE.get(`${SYM_KV_PREFIX}${sym}`, "json");
+        if (cached && cached.symbol === sym && (cached.spot || cached.future)) {
+          result.set(sym, cached);
+          return;
+        }
+      } catch (_) {}
+      missing.push(sym);
+    })
+  );
+
+  if (missing.length > 0) {
+    const scanned = await scanScripMasterForSymbols(missing);
+    const ttlSec = getTtlUntil0600IstSec();
+    await Promise.all(
+      [...scanned.entries()].map(async ([sym, entry]) => {
+        result.set(sym, entry);
+        if (entry && (entry.spot || entry.future)) {
+          try {
+            await env.SAHI_CACHE.put(
+              `${SYM_KV_PREFIX}${sym}`,
+              JSON.stringify(entry),
+              { expirationTtl: ttlSec }
+            );
+          } catch (_) {}
+        }
+      })
+    );
+  }
+
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Math & Formatting Helpers
+// ---------------------------------------------------------------------------
+
+function round2(v) {
+  return Math.round(Number(v) * 100) / 100;
+}
+
+function toFiniteNumber(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function findNearestAtmOption(optionTuples, refPrice) {
+  if (!Array.isArray(optionTuples) || !optionTuples.length || !Number.isFinite(refPrice)) {
+    return null;
+  }
+  let best = optionTuples[0];
+  let bestDiff = Math.abs(best[1] - refPrice);
+  for (let i = 1; i < optionTuples.length; i++) {
+    const diff = Math.abs(optionTuples[i][1] - refPrice);
+    if (diff < bestDiff) {
+      best = optionTuples[i];
+      bestDiff = diff;
+    }
+  }
+  return {
+    id: best[0],
+    strike: best[1],
+    symbol: best[2],
+    lot_size: best[3],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Route Handlers
+// ---------------------------------------------------------------------------
+
+async function handleStatus(env) {
+  return jsonResponse({
+    ok: true,
+    configured: hasSahiBindings(env) && hasPinBinding(env),
+  });
+}
+
+async function handleQuotes(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
+  }
+
+  const rawSymbols = Array.isArray(body && body.symbols) ? body.symbols : [];
+  const symbols = [...new Set(rawSymbols.map(normalizeSymbol).filter(Boolean))].slice(0, 50);
+  if (!symbols.length) {
+    return jsonResponse({ ok: false, error: "symbols array is required" }, 400);
+  }
+
+  const cacheKey = `${QUOTES_KV_PREFIX}${[...symbols].sort().join(",")}`;
+  const nowMs = Date.now();
+
+  const l1 = memQuotes.get(cacheKey);
+  if (l1 && l1.expires_at_ms > nowMs) {
+    return jsonResponse(l1.payload);
+  }
+
+  try {
+    const kvCached = await env.SAHI_CACHE.get(cacheKey, "json");
+    if (kvCached && kvCached.payload && kvCached.payload.ok && kvCached.expires_at_ms > nowMs) {
+      memQuotes.set(cacheKey, { expires_at_ms: kvCached.expires_at_ms, payload: kvCached.payload });
+      return jsonResponse(kvCached.payload);
+    }
+  } catch (_) {}
+
+  const contracts = await getContractsForSymbols(env, symbols);
+  const idsToFetch = [];
+  for (const sym of symbols) {
+    const c = contracts.get(sym);
+    if (!c) continue;
+    if (c.spot && c.spot.id) idsToFetch.push(c.spot.id);
+    if (c.future && c.future.id) idsToFetch.push(c.future.id);
+  }
+
+  const ltpMap = idsToFetch.length ? await fetchBatchLtp(env, idsToFetch) : new Map();
+  const quotes = {};
+  for (const sym of symbols) {
+    const c = contracts.get(sym);
+    if (!c) {
+      quotes[sym] = { spot_ltp: null, futures_ltp: null, futures_symbol: null, expiry: null, dte: null, lot_size: null };
+      continue;
+    }
+    quotes[sym] = {
+      spot_ltp: c.spot && ltpMap.has(c.spot.id) ? ltpMap.get(c.spot.id) : null,
+      futures_ltp: c.future && ltpMap.has(c.future.id) ? ltpMap.get(c.future.id) : null,
+      futures_symbol: c.future ? c.future.symbol : null,
+      expiry: c.expiry_date || null,
+      dte: c.expiry_date ? computeDte(c.expiry_date, nowMs) : null,
+      lot_size: c.lot_size || null,
+    };
+  }
+
+  const payload = {
+    ok: true,
+    fetched_at: new Date(nowMs).toISOString(),
+    quotes,
+  };
+
+  const expiresAtMs = nowMs + QUOTES_TTL_SEC * 1000;
+  memQuotes.set(cacheKey, { expires_at_ms: expiresAtMs, payload });
+  try {
+    await env.SAHI_CACHE.put(
+      cacheKey,
+      JSON.stringify({ expires_at_ms: expiresAtMs, payload }),
+      { expirationTtl: Math.max(60, QUOTES_TTL_SEC) }
+    );
+  } catch (_) {}
+
+  return jsonResponse(payload);
+}
+
+async function handleMargin(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
+  }
+
+  const symbol = normalizeSymbol(body && body.symbol);
+  if (!symbol) {
+    return jsonResponse({ ok: false, error: "symbol is required" }, 400);
+  }
+
+  const dirRaw = String((body && body.direction) || "UPSIDE").trim().toUpperCase();
+  const isLong = dirRaw === "UPSIDE" || dirRaw === "LONG" || dirRaw === "BUY";
+  const status = String((body && body.status) || "OPEN").trim().toUpperCase();
+  const isOpen = status === "OPEN";
+
+  const entry = toFiniteNumber(body && body.entry);
+  const sl = toFiniteNumber(body && body.sl);
+  const t1 = toFiniteNumber(body && body.t1);
+  const trailSl = toFiniteNumber(body && body.trail_sl);
+  const optionEntryPrice = toFiniteNumber(body && body.option_entry_price);
+
+  const contracts = await getContractsForSymbols(env, [symbol]);
+  const info = contracts.get(symbol);
+  if (!info || (!info.spot && !info.future)) {
+    return jsonResponse({ ok: false, error: `F&O contract metadata not found for ${symbol}` }, 404);
+  }
+
+  const baseIds = [];
+  if (info.spot && info.spot.id) baseIds.push(info.spot.id);
+  if (info.future && info.future.id) baseIds.push(info.future.id);
+
+  const baseLtpMap = baseIds.length ? await fetchBatchLtp(env, baseIds) : new Map();
+  const spotLtp = info.spot && baseLtpMap.has(info.spot.id) ? baseLtpMap.get(info.spot.id) : null;
+  const futuresLtp = info.future && baseLtpMap.has(info.future.id) ? baseLtpMap.get(info.future.id) : null;
+
+  const optionType = isLong ? "CE" : "PE";
+  const optionPool = isLong ? info.calls : info.puts;
+  const atmRefPrice = spotLtp ?? entry ?? futuresLtp;
+  const atmOpt = atmRefPrice !== null ? findNearestAtmOption(optionPool, atmRefPrice) : null;
+
+  let optionLtp = null;
+  if (atmOpt && atmOpt.id) {
+    const optLtpMap = await fetchBatchLtp(env, [atmOpt.id]);
+    if (optLtpMap.has(atmOpt.id)) {
+      optionLtp = optLtpMap.get(atmOpt.id);
+    }
+  }
+
+  const lotSize = (info.future && info.future.lot_size) || (atmOpt && atmOpt.lot_size) || info.lot_size || null;
+  const dte = info.expiry_date ? computeDte(info.expiry_date) : null;
+
+  // Option Buying payload (strictly NO guessed SL/target option estimates)
+  const optLotSize = (atmOpt && atmOpt.lot_size) || lotSize;
+  const optCapitalReq = optionLtp !== null && optLotSize ? Math.round(optionLtp * optLotSize) : null;
+  let optRunningPnl = null;
+  let optRunningPnlPct = null;
+  if (optionEntryPrice !== null && optionEntryPrice > 0 && optionLtp !== null && optLotSize) {
+    optRunningPnl = Math.round((optionLtp - optionEntryPrice) * optLotSize);
+    optRunningPnlPct = round2(((optionLtp - optionEntryPrice) / optionEntryPrice) * 100);
+  }
+
+  const optionPayload = atmOpt
+    ? {
+        contract_symbol: atmOpt.symbol,
+        option_type: optionType,
+        strike: atmOpt.strike,
+        lot_size: optLotSize,
+        entry_price: optionEntryPrice !== null && optionEntryPrice > 0 ? round2(optionEntryPrice) : null,
+        ltp: optionLtp,
+        capital_required: optCapitalReq,
+        running_pnl: optRunningPnl,
+        running_pnl_pct: optRunningPnlPct,
+      }
+    : null;
+
+  // Futures payload (~22% SPAN + ELM estimate)
+  const futLotSize = (info.future && info.future.lot_size) || lotSize;
+  const futRef = futuresLtp ?? spotLtp ?? entry;
+  const contractValue = futRef !== null && futLotSize ? Math.round(futRef * futLotSize) : null;
+  const estMargin = contractValue !== null ? Math.round(contractValue * FUTURES_MARGIN_RATE) : null;
+  const dirSign = isLong ? 1 : -1;
+
+  const pctOfMargin = (amt) => {
+    if (amt === null || estMargin === null || estMargin <= 0) return null;
+    return round2((amt / estMargin) * 100);
+  };
+
+  let futRunningPnl = null;
+  let futRunningPnlPct = null;
+  if (isOpen && entry !== null && spotLtp !== null && futLotSize) {
+    futRunningPnl = Math.round((spotLtp - entry) * dirSign * futLotSize);
+    futRunningPnlPct = pctOfMargin(futRunningPnl);
+  }
+
+  let slRisk = null;
+  let slRiskPct = null;
+  if (entry !== null && sl !== null && futLotSize) {
+    const rawRisk = (entry - sl) * dirSign * futLotSize;
+    slRisk = Math.round(-Math.abs(rawRisk));
+    slRiskPct = pctOfMargin(slRisk);
+  }
+
+  let t1Profit = null;
+  let t1ProfitPct = null;
+  if (entry !== null && t1 !== null && futLotSize) {
+    const rawT1 = (t1 - entry) * dirSign * futLotSize;
+    t1Profit = Math.round(Math.max(0, rawT1));
+    t1ProfitPct = pctOfMargin(t1Profit);
+  }
+
+  let trailLockedProfit = null;
+  let trailLockedProfitPct = null;
+  if (isOpen && entry !== null && trailSl !== null && futLotSize) {
+    const lockedMove = (trailSl - entry) * dirSign;
+    if (lockedMove > 0) {
+      trailLockedProfit = Math.round(lockedMove * futLotSize);
+      trailLockedProfitPct = pctOfMargin(trailLockedProfit);
+    }
+  }
+
+  const futuresPayload = info.future
+    ? {
+        contract_symbol: info.future.symbol,
+        txn_type: isLong ? "BUY" : "SELL",
+        lot_size: futLotSize,
+        ltp: futuresLtp,
+        contract_value: contractValue,
+        est_margin: estMargin,
+        margin_is_estimate: true,
+        margin_rate_pct: FUTURES_MARGIN_RATE_PCT,
+        running_pnl: futRunningPnl,
+        running_pnl_pct: futRunningPnlPct,
+        sl_risk: slRisk,
+        sl_risk_pct: slRiskPct,
+        t1_profit: t1Profit,
+        t1_profit_pct: t1ProfitPct,
+        trail_locked_profit: trailLockedProfit,
+        trail_locked_profit_pct: trailLockedProfitPct,
+      }
+    : null;
+
+  return jsonResponse({
+    ok: true,
+    symbol,
+    expiry: info.expiry_date || null,
+    dte,
+    lot_size: lotSize,
+    spot_ltp: spotLtp,
+    fetched_at: new Date().toISOString(),
+    option: optionPayload,
+    futures: futuresPayload,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Worker Entrypoint
+// ---------------------------------------------------------------------------
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (!pathname.startsWith("/api/")) {
+      return env.ASSETS.fetch(request);
+    }
+
+    if (!pathname.startsWith("/api/sahi/")) {
+      return jsonResponse({ ok: false, error: "Not found" }, 404);
+    }
+
+    // Never block unconfigured fresh deployments with a 401 before DASHBOARD_PIN is added
+    if (!hasPinBinding(env)) {
+      return unconfiguredResponse();
+    }
+
+    const suppliedPin = request.headers.get("X-Dashboard-Pin") || "";
+    const pinOk = suppliedPin && (await constantTimeEqual(suppliedPin, env.DASHBOARD_PIN.trim()));
+    if (!pinOk) {
+      return jsonResponse({ ok: false, error: "Invalid or missing dashboard PIN" }, 401);
+    }
+
+    if (!hasSahiBindings(env)) {
+      return unconfiguredResponse();
+    }
+
+    try {
+      if (pathname === "/api/sahi/status") {
+        if (request.method !== "GET") return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+        return await handleStatus(env);
+      }
+
+      if (pathname === "/api/sahi/quotes") {
+        if (request.method !== "POST") return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+        return await handleQuotes(request, env);
+      }
+
+      if (pathname === "/api/sahi/margin") {
+        if (request.method !== "POST") return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+        return await handleMargin(request, env);
+      }
+
+      return jsonResponse({ ok: false, error: "Not found" }, 404);
+    } catch (err) {
+      // Log only safe operational error message (never secrets, TOTP seed, or tokens)
+      console.error("[sahi-worker]", pathname, err && err.message ? err.message : String(err));
+      const status = err && typeof err.status === "number" && err.status >= 400 && err.status < 600
+        ? (err.status === 401 ? 502 : err.status)
+        : 502;
+      return jsonResponse({
+        ok: false,
+        error: err && err.message ? err.message : "Upstream Sahi API error",
+      }, status);
+    }
+  },
+};

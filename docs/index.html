@@ -548,11 +548,203 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+    .tc-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .sym-tv-plain {
+      color: inherit;
+      text-decoration: none;
+    }
+    .sym-tv-plain:hover {
+      color: #fff;
+      text-decoration: none;
+    }
+    .margin-link {
+      display: inline-flex;
+      align-items: center;
+      background: transparent;
+      border: none;
+      color: #93c5fd;
+      padding: 0;
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 600;
+      line-height: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: 0.15s;
+    }
+    .margin-link:hover {
+      text-decoration: underline;
+      color: #bfdbfe;
+    }
+    .radar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .radar-chart-icon {
+      display: inline-flex;
+      align-items: center;
+      background: transparent;
+      border: none;
+      padding: 0;
+      font-size: 0.8rem;
+      opacity: 0.78;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .radar-chart-icon:hover { opacity: 1; }
     .tv-link {
       color: #60a5fa; font-weight: 600; font-size: 0.84rem;
       display: inline-flex; align-items: center; gap: 4px;
     }
     .tv-link:hover { text-decoration: underline; }
+
+    /* F&O Margin Popup Modal */
+    .mg-modal {
+      width: min(760px, 100%);
+      max-height: 90vh;
+      background: #121722;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .mg-body {
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .mg-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .mg-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      min-width: 0;
+    }
+    .mg-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .mg-card-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+    .mg-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(38, 48, 66, 0.55);
+      font-size: 0.83rem;
+    }
+    .mg-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .mg-lbl {
+      color: var(--muted);
+      font-size: 0.78rem;
+      line-height: 1.3;
+    }
+    .mg-note {
+      display: block;
+      font-size: 0.69rem;
+      color: #64748b;
+      margin-top: 2px;
+    }
+    .mg-val {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--text);
+      text-align: right;
+      white-space: nowrap;
+      line-height: 1.3;
+    }
+    .mg-sub {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .mg-pin-box {
+      max-width: 360px;
+      margin: 14px auto;
+      text-align: center;
+      padding: 10px 6px;
+    }
+    .mg-pin-title {
+      font-size: 0.96rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+    .mg-pin-desc {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+    .mg-pin-form {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+    }
+    .mg-pin-input {
+      flex: 1;
+      min-width: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      outline: none;
+    }
+    .mg-pin-input:focus { border-color: var(--blue); }
+    .mg-state-box {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .mg-err {
+      margin-top: 10px;
+      font-size: 0.8rem;
+      color: var(--red);
+    }
+    .mg-foot-link {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 0.76rem;
+      cursor: pointer;
+      padding: 0;
+    }
+    .mg-foot-link:hover { color: var(--text); text-decoration: underline; }
+    @media (max-width: 640px) {
+      .mg-grid { grid-template-columns: 1fr; }
+      .mg-pin-form { flex-direction: column; }
+    }
 
     /* Container-Responsive Card Adjustments (prevents overlap when sidebar is open) */
     @container (max-width: 430px) {
@@ -561,7 +753,7 @@
       .pg-val { font-size: 0.77rem; }
       .pg-sub { font-size: 0.68rem; }
       .tc-foot { font-size: 0.7rem; column-gap: 6px; }
-      .live-chart-btn, .tc-foot .tv-link { font-size: 0.71rem; }
+      .live-chart-btn, .tc-foot .tv-link, .tc-foot .margin-link { font-size: 0.71rem; }
     }
     @container (max-width: 330px) {
       .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -1144,6 +1336,7 @@
                       <th>Score</th>
                       <th>Touches / Bars</th>
                       <th>Coiling</th>
+                      <th>Margin</th>
                     </tr>
                   </thead>
                   <tbody id="radarBody"></tbody>
@@ -1354,6 +1547,29 @@
       <div class="lc-foot">
         <div class="lc-legend" id="lcLegend"></div>
         <div id="lcUpdated">Scroll to zoom · Drag to pan · Hover for OHLC (IST)</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- F&O MARGIN POPUP MODAL -->
+  <div class="lc-backdrop hidden" id="marginBackdrop" role="dialog" aria-modal="true" aria-labelledby="mgTitle">
+    <div class="mg-modal">
+      <div class="lc-head">
+        <div>
+          <div class="lc-title-wrap">
+            <span class="lc-title" id="mgTitle">NSE:SYMBOL</span>
+            <span id="mgBadges"></span>
+          </div>
+          <div class="lc-meta" id="mgMeta">Lot: — · Exp: —</div>
+        </div>
+        <div class="lc-controls">
+          <button class="lc-ctrl-btn" id="mgClose" type="button" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="mg-body" id="mgBody"></div>
+      <div class="lc-foot">
+        <div id="mgFootStatus">Read-only Sahi Market Data</div>
+        <button class="mg-foot-link hidden" id="mgChangePinBtn" type="button">Change PIN</button>
       </div>
     </div>
   </div>
@@ -2505,7 +2721,10 @@
         if (e.target.id === "lcBackdrop") closeLiveChartModal();
       });
       window.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && LC.open) closeLiveChartModal();
+        if (e.key === "Escape") {
+          if (typeof MG !== "undefined" && MG.open) closeMarginModal();
+          else if (LC.open) closeLiveChartModal();
+        }
       });
       window.addEventListener("resize", () => {
         if (LC.open) drawLiveChart();
@@ -2977,13 +3196,14 @@
         const liveChartBtn = chartKey
           ? `<button class="live-chart-btn" type="button" data-chart-key="${esc(chartKey)}" data-tv-url="${esc(t.tv_url || "")}">Live Chart ↗</button>`
           : "";
+        const symTvUrl = `https://www.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(t.symbol)}`;
 
         return `
           <article class="trade-card ${t.t1_hit ? "t1-active" : ""}">
             <div class="tc-top">
               <div>
                 <div class="tc-sym-row">
-                  <span class="tc-sym">${esc(t.symbol)}</span>
+                  <span class="tc-sym"><a class="sym-tv-plain" href="${esc(symTvUrl)}" target="_blank" rel="noopener">${esc(t.symbol)}</a></span>
                   <span class="badge b-tf">${esc((t.timeframe || "").toUpperCase())}</span>
                   <span class="badge ${sideCls}">${esc(t.side_label)}</span>
                   ${spotBadge}
@@ -3038,8 +3258,10 @@
 
             <div class="tc-foot">
               <span class="tc-stats">SL Buffer: <strong class="mono">${Number(t.sl_buffer_pct || 0).toFixed(2)}%</strong> · Max DD: <strong class="mono">-${Number(t.max_drawdown_pct || 0).toFixed(2)}%</strong></span>
-              ${liveChartBtn}
-              <a class="tv-link" href="${esc(t.tv_url)}" target="_blank" rel="noopener">TradingView ↗</a>
+              <span class="tc-actions">
+                ${liveChartBtn}
+                <button class="margin-link" type="button" data-margin-kind="open" data-margin-id="${esc(t.trade_id)}">Margin</button>
+              </span>
             </div>
           </article>
         `;
@@ -3091,7 +3313,7 @@
 
       const tbody = document.getElementById("radarBody");
       if (!filtered.length) {
-        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;">No armed F&O channels match this filter. Radar updates after the 4:30 PM IST scanner run.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">No armed F&O channels match this filter. Radar updates after the 4:30 PM IST scanner run.</td></tr>`;
         return;
       }
 
@@ -3103,10 +3325,12 @@
           ? `<span class="badge b-t1">Re-entry</span>`
           : `<span class="badge b-neutral">Day ${r.days_in_zone}</span>`;
 
+        const symTvUrl = `https://www.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(r.symbol)}`;
         const radarChartKey = findRadarChartKey(r);
-        const symCell = radarChartKey
-          ? `<button class="radar-sym-btn" type="button" data-radar-key="${esc(radarChartKey)}" data-tv-url="${esc(r.tv_url || "")}" title="Open Live Channel Chart">${esc(r.symbol)} <span class="closed-sym-cue" aria-hidden="true">📈</span></button>`
-          : `<a class="tv-link" href="${esc(r.tv_url)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">${esc(r.symbol)} <span style="color:#60a5fa;">↗</span></a>`;
+        const symCell = `<a class="sym-tv-plain" href="${esc(symTvUrl)}" target="_blank" rel="noopener" style="font-size:0.9rem;font-weight:700;color:var(--text);">${esc(r.symbol)}</a>`;
+        const chartIconBtn = radarChartKey
+          ? `<button class="radar-sym-btn radar-chart-icon" type="button" data-radar-key="${esc(radarChartKey)}" data-tv-url="${esc(r.tv_url || symTvUrl)}" title="Open Live Channel Chart" aria-label="Open Live Channel Chart for ${esc(r.symbol)}">📈</button>`
+          : "";
 
         return `
           <tr>
@@ -3124,6 +3348,12 @@
             <td class="mono"><strong>${Number(r.score || 0).toFixed(1)}</strong></td>
             <td class="mono">${r.touches}T · ${r.bars}b</td>
             <td>${coilBadge}</td>
+            <td>
+              <span class="radar-actions">
+                <button class="margin-link" type="button" data-margin-kind="radar" data-margin-id="${esc(r.key || `${r.symbol}|${r.timeframe}`)}">Margin</button>
+                ${chartIconBtn}
+              </span>
+            </td>
           </tr>
         `;
       }).join("");
@@ -3455,6 +3685,7 @@
         updateLiveSessionPill();
         renderChannelView();
         applyTabVisibility();
+        if (typeof syncSahiLiveQuotes === "function") syncSahiLiveQuotes();
 
         // Keep an open Live Chart modal synced in-place on 5-minute refresh (never overwrite closed snapshots)
         if (LC.open && LC.key && LC.mode !== "closed" && LIVE_CHARTS) {
@@ -3904,13 +4135,23 @@
       if (view) renderOpenTrades(view.open_trades || []);
     });
 
-    // Event delegation for Live Chart buttons (Open Positions + Active Radar)
+    // Event delegation for Live Chart & Margin buttons (Open Positions + Active Radar)
     document.getElementById("openGrid").addEventListener("click", (e) => {
+      const mBtn = e.target.closest(".margin-link");
+      if (mBtn) {
+        openMarginModal(mBtn.dataset.marginKind, mBtn.dataset.marginId);
+        return;
+      }
       const btn = e.target.closest(".live-chart-btn");
       if (!btn) return;
       openLiveChartModal(btn.dataset.chartKey, btn.dataset.tvUrl, "trade");
     });
     document.getElementById("radarBody").addEventListener("click", (e) => {
+      const mBtn = e.target.closest(".margin-link");
+      if (mBtn) {
+        openMarginModal(mBtn.dataset.marginKind, mBtn.dataset.marginId);
+        return;
+      }
       const btn = e.target.closest(".radar-sym-btn");
       if (!btn) return;
       openLiveChartModal(btn.dataset.radarKey, btn.dataset.tvUrl, "radar");
@@ -3926,6 +4167,451 @@
       );
     });
     wireLiveChartInteractions();
+
+    // ---------------------------------------------------------
+    // SAHI F&O MARGIN MODAL & 5-MINUTE LIVE PRICE SYNC
+    // ---------------------------------------------------------
+    const SAHI_PIN_KEY = "sahi_dashboard_pin";
+    const SAHI_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+
+    const MG = {
+      open: false,
+      kind: null,   // "open" | "radar"
+      item: null,
+      reqSeq: 0,
+    };
+
+    let lastSahiSyncMs = 0;
+    let sahiSyncInFlight = false;
+    let sahiPinInvalidated = false;
+
+    function getSavedSahiPin() {
+      try { return (localStorage.getItem(SAHI_PIN_KEY) || "").trim(); } catch (_) { return ""; }
+    }
+    function setSavedSahiPin(pin) {
+      try {
+        if (pin) localStorage.setItem(SAHI_PIN_KEY, pin);
+        else localStorage.removeItem(SAHI_PIN_KEY);
+      } catch (_) {}
+    }
+
+    function inrWhole(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      return "₹" + Math.round(Number(v)).toLocaleString("en-IN");
+    }
+    function signedInrWhole(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      const n = Math.round(Number(v));
+      if (n > 0) return "+₹" + n.toLocaleString("en-IN");
+      if (n < 0) return "-₹" + Math.abs(n).toLocaleString("en-IN");
+      return "₹0";
+    }
+    function fmtIstTime(isoStr) {
+      try {
+        return new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+        }).format(isoStr ? new Date(isoStr) : new Date());
+      } catch (_) { return ""; }
+    }
+
+    function isNseLiveSessionNow(nowDate = new Date()) {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(nowDate);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || "";
+      const weekday = get("weekday");
+      if (weekday === "Sat" || weekday === "Sun") return false;
+      const mins = (Number(get("hour")) % 24) * 60 + Number(get("minute"));
+      return mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30;
+    }
+
+    function findMarginTarget(kind, id) {
+      if (!STATE) return null;
+      if (kind === "open") {
+        return (STATE.open_trades || []).find((t) => String(t.trade_id) === String(id)) || null;
+      }
+      if (kind === "radar") {
+        return (STATE.radar || []).find((r) => String(r.key || `${r.symbol}|${r.timeframe}`) === String(id)) || null;
+      }
+      return null;
+    }
+
+    function renderMarginHeader(item, kind, apiData = null) {
+      const tf = String(item.timeframe || "").toUpperCase();
+      const isOpen = kind === "open";
+      const sideTxt = isOpen
+        ? String(item.side_label || "LONG").toUpperCase()
+        : (item.nearest_edge === "Support" ? "SHORT" : "LONG");
+      const sideCls = sideTxt === "LONG" ? "b-long" : "b-short";
+      document.getElementById("mgTitle").textContent = `NSE:${item.symbol} · ${tf}`;
+      document.getElementById("mgBadges").innerHTML = `<span class="badge ${sideCls}">${esc(sideTxt)}</span>`;
+
+      if (apiData && (apiData.lot_size || apiData.expiry)) {
+        const dteTxt = apiData.dte !== null && apiData.dte !== undefined ? ` (${apiData.dte}d)` : "";
+        document.getElementById("mgMeta").textContent =
+          `Lot: ${apiData.lot_size ?? "—"} · Exp: ${apiData.expiry || "—"}${dteTxt}`;
+      } else {
+        document.getElementById("mgMeta").textContent = "Lot: — · Exp: —";
+      }
+
+      const changeBtn = document.getElementById("mgChangePinBtn");
+      if (changeBtn) changeBtn.classList.toggle("hidden", !getSavedSahiPin());
+    }
+
+    function renderMarginPinPrompt(errorMsg = "") {
+      document.getElementById("mgFootStatus").textContent = "Protected by Dashboard PIN";
+      document.getElementById("mgBody").innerHTML = `
+        <div class="mg-pin-box">
+          <div class="mg-pin-title">Enter Dashboard PIN</div>
+          <div class="mg-pin-desc">Unlock live Sahi F&O margin &amp; option pricing. Stored locally on this device only.</div>
+          <form class="mg-pin-form" id="mgPinForm">
+            <input class="mg-pin-input" id="mgPinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="Dashboard PIN" required />
+            <button class="btn btn-primary" type="submit">Unlock</button>
+          </form>
+          ${errorMsg ? `<div class="mg-err">${esc(errorMsg)}</div>` : ""}
+        </div>
+      `;
+      const form = document.getElementById("mgPinForm");
+      const inp = document.getElementById("mgPinInput");
+      if (inp) setTimeout(() => inp.focus(), 30);
+      if (form) {
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const pin = (inp.value || "").trim();
+          if (!pin) return;
+          setSavedSahiPin(pin);
+          sahiPinInvalidated = false;
+          fetchMarginData();
+        });
+      }
+    }
+
+    function renderMarginData(data) {
+      const opt = data.option || null;
+      const fut = data.futures || null;
+      const isOpen = MG.kind === "open";
+
+      const optPnlHtml = opt && opt.running_pnl !== null && opt.running_pnl !== undefined
+        ? `<span class="${clsSign(opt.running_pnl)}">${signedInrWhole(opt.running_pnl)}</span>${opt.running_pnl_pct !== null && opt.running_pnl_pct !== undefined ? `<span class="mg-sub ${clsSign(opt.running_pnl_pct)}">${pct(opt.running_pnl_pct)}</span>` : ""}`
+        : "—";
+
+      const futPnlHtml = isOpen && fut && fut.running_pnl !== null && fut.running_pnl !== undefined
+        ? `<span class="${clsSign(fut.running_pnl)}">${signedInrWhole(fut.running_pnl)}</span>${fut.running_pnl_pct !== null && fut.running_pnl_pct !== undefined ? `<span class="mg-sub ${clsSign(fut.running_pnl_pct)}">${pct(fut.running_pnl_pct)}</span>` : ""}`
+        : "—";
+
+      const slRiskHtml = fut && fut.sl_risk !== null && fut.sl_risk !== undefined
+        ? `<span class="neg">${signedInrWhole(fut.sl_risk)}</span>${fut.sl_risk_pct !== null && fut.sl_risk_pct !== undefined ? `<span class="mg-sub neg">${pct(fut.sl_risk_pct)}</span>` : ""}`
+        : "—";
+
+      const t1ProfitHtml = fut && fut.t1_profit !== null && fut.t1_profit !== undefined
+        ? `<span class="pos">${signedInrWhole(fut.t1_profit)}</span>${fut.t1_profit_pct !== null && fut.t1_profit_pct !== undefined ? `<span class="mg-sub pos">${pct(fut.t1_profit_pct)}</span>` : ""}`
+        : "—";
+
+      const trailHtml = fut && fut.trail_locked_profit !== null && fut.trail_locked_profit !== undefined
+        ? `<span class="pos">${signedInrWhole(fut.trail_locked_profit)}</span>${fut.trail_locked_profit_pct !== null && fut.trail_locked_profit_pct !== undefined ? `<span class="mg-sub pos">${pct(fut.trail_locked_profit_pct)}</span>` : ""}`
+        : "—";
+
+      const optBadge = opt ? `<span class="badge ${opt.option_type === "CE" ? "b-long" : "b-short"}">${esc(opt.option_type)} ATM</span>` : "";
+      const futBadge = fut ? `<span class="badge ${fut.txn_type === "BUY" ? "b-long" : "b-short"}">${esc(fut.txn_type)}</span>` : "";
+
+      const optCardHtml = opt ? `
+        <div class="mg-card">
+          <div class="mg-card-head">
+            <span class="mg-card-title">Option Buying</span>
+            ${optBadge}
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Contract</span>
+            <span class="mg-val">${esc(opt.contract_symbol || "—")}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Lot Size</span>
+            <span class="mg-val">${esc(opt.lot_size ?? "—")}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Entry Price</span>
+            <span class="mg-val">${opt.entry_price !== null && opt.entry_price !== undefined ? inr(opt.entry_price) : "—"}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Capital Required (1 Lot)<span class="mg-note">₹ LTP × Lot Size</span></span>
+            <span class="mg-val">${inrWhole(opt.capital_required)}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Current LTP</span>
+            <span class="mg-val">${inr(opt.ltp)}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Running P&amp;L</span>
+            <span class="mg-val">${optPnlHtml}</span>
+          </div>
+        </div>
+      ` : `
+        <div class="mg-card">
+          <div class="mg-card-head"><span class="mg-card-title">Option Buying</span></div>
+          <div class="mg-state-box" style="padding:18px 8px;">No matching ATM option found for this expiry.</div>
+        </div>
+      `;
+
+      const futCardHtml = fut ? `
+        <div class="mg-card">
+          <div class="mg-card-head">
+            <span class="mg-card-title">Futures</span>
+            ${futBadge}
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Contract</span>
+            <span class="mg-val">${esc(fut.contract_symbol || "—")}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Lot Size &amp; Value</span>
+            <span class="mg-val">${esc(fut.lot_size ?? "—")}<span class="mg-sub">${inrWhole(fut.contract_value)}</span></span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Est. Margin (~${esc(fut.margin_rate_pct ?? 22)}%)<span class="mg-note">Estimate (~18.5% SPAN + 3.5% ELM)</span></span>
+            <span class="mg-val">${inrWhole(fut.est_margin)}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Current LTP</span>
+            <span class="mg-val">${inr(fut.ltp)}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Running P&amp;L</span>
+            <span class="mg-val">${futPnlHtml}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Initial SL Risk</span>
+            <span class="mg-val">${slRiskHtml}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Target 1 Profit</span>
+            <span class="mg-val">${t1ProfitHtml}</span>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl">Locked Trail Profit</span>
+            <span class="mg-val">${trailHtml}</span>
+          </div>
+        </div>
+      ` : `
+        <div class="mg-card">
+          <div class="mg-card-head"><span class="mg-card-title">Futures</span></div>
+          <div class="mg-state-box" style="padding:18px 8px;">No matching stock futures contract found.</div>
+        </div>
+      `;
+
+      document.getElementById("mgBody").innerHTML = `<div class="mg-grid">${optCardHtml}${futCardHtml}</div>`;
+      const synced = fmtIstTime(data.fetched_at);
+      document.getElementById("mgFootStatus").textContent = synced
+        ? `Spot ${inr(data.spot_ltp)} · Synced ${synced} IST · Read-only Market Data`
+        : "Read-only Sahi Market Data";
+    }
+
+    async function fetchMarginData() {
+      if (!MG.open || !MG.item) return;
+      const pin = getSavedSahiPin();
+      if (!pin) {
+        renderMarginHeader(MG.item, MG.kind, null);
+        renderMarginPinPrompt();
+        return;
+      }
+
+      const seq = ++MG.reqSeq;
+      renderMarginHeader(MG.item, MG.kind, null);
+      document.getElementById("mgFootStatus").textContent = "Querying Sahi Market Data...";
+      document.getElementById("mgBody").innerHTML = `<div class="mg-state-box">Fetching live F&amp;O contract &amp; margin estimate...</div>`;
+
+      const isOpen = MG.kind === "open";
+      const payload = {
+        symbol: MG.item.symbol,
+        direction: isOpen
+          ? (MG.item.direction || (MG.item.side_label === "SHORT" ? "DOWNSIDE" : "UPSIDE"))
+          : (MG.item.nearest_edge === "Support" ? "DOWNSIDE" : "UPSIDE"),
+        entry: isOpen ? MG.item.entry_price : null,
+        sl: isOpen ? MG.item.sl_price : null,
+        t1: isOpen ? MG.item.target1_price : null,
+        trail_sl: isOpen ? MG.item.active_sl : null,
+        status: isOpen ? "OPEN" : "RADAR",
+      };
+
+      try {
+        const res = await fetch("/api/sahi/margin", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Dashboard-Pin": pin,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (seq !== MG.reqSeq || !MG.open) return;
+
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+
+        if (res.status === 401) {
+          sahiPinInvalidated = true;
+          renderMarginPinPrompt((data && data.error) || "Invalid PIN. Please try again.");
+          return;
+        }
+        if (data && data.configured === false) {
+          document.getElementById("mgFootStatus").textContent = "Not configured";
+          document.getElementById("mgBody").innerHTML = `<div class="mg-state-box">${esc(data.message || "Sahi API secrets not configured yet in Cloudflare")}</div>`;
+          return;
+        }
+        if (!res.ok || !data || !data.ok) {
+          document.getElementById("mgFootStatus").textContent = "Unavailable";
+          document.getElementById("mgBody").innerHTML = `<div class="mg-state-box" style="color:var(--red);">${esc((data && (data.error || data.message)) || `Failed to load margin data (HTTP ${res.status})`)}</div>`;
+          return;
+        }
+
+        renderMarginHeader(MG.item, MG.kind, data);
+        renderMarginData(data);
+      } catch (err) {
+        if (seq !== MG.reqSeq || !MG.open) return;
+        document.getElementById("mgFootStatus").textContent = "Network error";
+        document.getElementById("mgBody").innerHTML = `<div class="mg-state-box" style="color:var(--red);">${esc(err && err.message ? err.message : "Could not reach /api/sahi/margin")}</div>`;
+      }
+    }
+
+    function openMarginModal(kind, id) {
+      const item = findMarginTarget(kind, id);
+      if (!item) return;
+      MG.open = true;
+      MG.kind = kind;
+      MG.item = item;
+      document.getElementById("marginBackdrop").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      fetchMarginData();
+    }
+
+    function closeMarginModal() {
+      MG.open = false;
+      MG.reqSeq++;
+      document.getElementById("marginBackdrop").classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    async function syncSahiLiveQuotes({ force = false } = {}) {
+      const pin = getSavedSahiPin();
+      if (!pin || sahiPinInvalidated || !STATE || sahiSyncInFlight) return;
+      if (!isNseLiveSessionNow()) return;
+      if (document.visibilityState !== "visible") return;
+      const nowMs = Date.now();
+      if (!force && lastSahiSyncMs > 0 && nowMs - lastSahiSyncMs < SAHI_SYNC_INTERVAL_MS - 1000) return;
+
+      const syms = [...new Set([
+        ...(STATE.open_trades || []).map((t) => String(t.symbol || "").toUpperCase()),
+        ...(STATE.radar || []).map((r) => String(r.symbol || "").toUpperCase()),
+      ].filter(Boolean))];
+      if (!syms.length) return;
+
+      sahiSyncInFlight = true;
+      try {
+        const res = await fetch("/api/sahi/quotes", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Dashboard-Pin": pin,
+          },
+          body: JSON.stringify({ symbols: syms }),
+        });
+        if (res.status === 401) {
+          sahiPinInvalidated = true;
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.ok || !data.quotes) return;
+
+        lastSahiSyncMs = Date.now();
+        let changed = false;
+
+        (STATE.open_trades || []).forEach((t) => {
+          const sym = String(t.symbol || "").toUpperCase();
+          const q = data.quotes[sym];
+          const ltp = q && Number(q.spot_ltp);
+          if (!Number.isFinite(ltp) || ltp <= 0) return;
+          t.cmp = round2(ltp);
+          const entry = Number(t.entry_price || 0);
+          const isLong = String(t.direction || "UPSIDE").toUpperCase() === "UPSIDE" || t.side_label === "LONG";
+          if (entry > 0) {
+            t.return_pct = round2(isLong ? ((ltp - entry) / entry) * 100 : ((entry - ltp) / entry) * 100);
+          }
+          const t1 = Number(t.target1_price || 0);
+          const activeSl = Number(t.active_sl || 0);
+          const initSl = Number(t.sl_price || 0);
+          if (t1 > 0 && !t.t1_hit) {
+            const dist = isLong ? ((t1 - ltp) / ltp) * 100 : ((ltp - t1) / ltp) * 100;
+            t.dist_to_t1_pct = round2(Math.max(0, dist));
+          }
+          if (activeSl > 0 && ltp > 0) {
+            const buf = isLong ? ((ltp - activeSl) / ltp) * 100 : ((activeSl - ltp) / ltp) * 100;
+            t.sl_buffer_pct = round2(buf);
+          }
+          if (t1 !== initSl) {
+            const span = Math.abs(t1 - initSl);
+            const prog = isLong ? (ltp - initSl) / span : (initSl - ltp) / span;
+            t.bar_pct = round1(Math.max(0, Math.min(100, prog * 100)));
+          }
+          changed = true;
+        });
+
+        (STATE.radar || []).forEach((r) => {
+          const sym = String(r.symbol || "").toUpperCase();
+          const q = data.quotes[sym];
+          const ltp = q && Number(q.spot_ltp);
+          if (!Number.isFinite(ltp) || ltp <= 0) return;
+          r.current_price = round2(ltp);
+          const resPx = Number(r.resistance || 0);
+          const supPx = Number(r.support || 0);
+          if (resPx > supPx) {
+            r.dist_res_pct = round2(((resPx - ltp) / ltp) * 100);
+            r.dist_sup_pct = round2(((ltp - supPx) / ltp) * 100);
+            if (Math.abs(r.dist_res_pct) <= Math.abs(r.dist_sup_pct)) {
+              r.nearest_edge = "Resistance";
+              r.nearest_edge_pct = round2(Math.max(0, r.dist_res_pct));
+            } else {
+              r.nearest_edge = "Support";
+              r.nearest_edge_pct = round2(Math.max(0, r.dist_sup_pct));
+            }
+            r.box_position_pct = round1(Math.max(0, Math.min(100, ((ltp - supPx) / (resPx - supPx)) * 100)));
+          }
+          changed = true;
+        });
+
+        if (changed) {
+          renderChannelView();
+        }
+      } catch (_) {
+        // Silent fallback to static Watchdog prices
+      } finally {
+        sahiSyncInFlight = false;
+      }
+    }
+
+    document.getElementById("mgClose").addEventListener("click", closeMarginModal);
+    document.getElementById("marginBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "marginBackdrop") closeMarginModal();
+    });
+    document.getElementById("mgChangePinBtn").addEventListener("click", () => {
+      setSavedSahiPin("");
+      sahiPinInvalidated = false;
+      if (MG.open && MG.item) {
+        renderMarginHeader(MG.item, MG.kind, null);
+        renderMarginPinPrompt();
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && Date.now() - lastSahiSyncMs > SAHI_SYNC_INTERVAL_MS) {
+        syncSahiLiveQuotes();
+      }
+    });
 
     document.querySelectorAll("#tabBar .tab-btn").forEach((b) => {
       b.addEventListener("click", () => {
@@ -3960,6 +4646,7 @@
     updateLiveSessionPill();
     refreshAll();
     setInterval(refreshAll, 5 * 60 * 1000);
+    setInterval(syncSahiLiveQuotes, SAHI_SYNC_INTERVAL_MS);
     setInterval(updateLiveSessionPill, 30 * 1000);
   </script>
 </body>

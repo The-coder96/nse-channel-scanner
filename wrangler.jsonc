@@ -1,7 +1,21 @@
 {
   "name": "nse-breakout-dashboard",
+  "main": "./worker/index.js",
   "compatibility_date": "2026-12-17",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
-    "directory": "./docs"
-  }
+    "directory": "./docs",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SAHI_CACHE"
+    }
+  ]
 }
