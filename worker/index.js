@@ -18,12 +18,15 @@ const TOKEN_KV_KEY = "sahi:access_token:v1";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
 const QUOTES_KV_PREFIX = "sahi:quotes:v2:";
 const MARGIN_LTP_KV_PREFIX = "sahi:margin_q:v2:";
+const OPT_ENTRY_KV_PREFIX = "sahi:opt_entry:v1:";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKEN_BUFFER_MS = 5 * 60 * 1000;
 const QUOTES_TTL_SEC = 30;
 const MARGIN_LTP_TTL_SEC = 20;
+const OPT_ENTRY_TTL_SEC = 7 * 24 * 60 * 60;
+const OPT_ENTRY_MISS_TTL_SEC = 24 * 60 * 60;
 const MAX_LTP_BATCH = 100;
 const MAX_CANDIDATE_STRIKES = 26;
 const LTP_MIN_INTERVAL_MS = 1150;
@@ -43,6 +46,7 @@ let lastLtpCallMs = 0;
 let nextLtpAllowedMs = 0;
 const memQuotes = new Map(); // key -> { expires_at_ms: number, payload: object }
 const memMarginLtp = new Map(); // key -> { expires_at_ms: number, queriedIds: number[], ltpById: object }
+const memOptEntry = new Map(); // key -> { expires_at_ms: number, found: boolean, entry_price: number | null, candle_ts: number | null }
 
 // ---------------------------------------------------------------------------
 // Response & Security Helpers
@@ -419,7 +423,8 @@ async function waitForLtpSlot() {
 async function sahiGetJson(env, pathWithQuery, { retried = false, rateLimitRetried = false } = {}) {
   const isRateLimitedMd =
     pathWithQuery.startsWith("/v1/marketdata/ltp") ||
-    pathWithQuery.startsWith("/v1/marketdata/quotes");
+    pathWithQuery.startsWith("/v1/marketdata/quotes") ||
+    pathWithQuery.startsWith("/v1/marketdata/candles");
   if (isRateLimitedMd) {
     await waitForLtpSlot();
     lastLtpCallMs = Date.now();
@@ -1128,6 +1133,148 @@ async function writeMarginLtpCache(env, cacheKey, queriedIds, priceMap, debugSum
   } catch (_) {}
 }
 
+const MARKETDATA_CANDLES_PATH = "/v1/marketdata/candles";
+
+function parseEntryTimeMs(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 1e12 ? Math.round(raw * 1000) : Math.round(raw);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const parsed = Date.parse(`${s}T09:15:00+05:30`);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const normalized = s.includes("T") ? s : s.replace(" ", "T");
+  const withTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized) ? normalized : `${normalized}+05:30`;
+  const parsed = Date.parse(withTz);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeCandleSize(tf) {
+  const s = String(tf || "").trim().toLowerCase();
+  if (s === "1m" || s === "3m" || s === "5m" || s === "15m" || s === "30m" || s === "1h" || s === "1d") {
+    return s;
+  }
+  return "1h";
+}
+
+function candleBarMs(size) {
+  if (size === "1m") return 60 * 1000;
+  if (size === "3m") return 3 * 60 * 1000;
+  if (size === "5m") return 5 * 60 * 1000;
+  if (size === "15m") return 15 * 60 * 1000;
+  if (size === "30m") return 30 * 60 * 1000;
+  if (size === "1d") return DAY_MS;
+  return 60 * 60 * 1000;
+}
+
+function pickBreakoutCandlePrice(candles, entryMs, barMs) {
+  if (!Array.isArray(candles) || !candles.length) return null;
+  let exact = null;
+  let best = null;
+  let bestDiff = Infinity;
+
+  for (const c of candles) {
+    if (!Array.isArray(c) || c.length < 5) continue;
+    const ts = Number(c[0]);
+    const closePaise = toPositivePaise(c[4]);
+    if (!Number.isFinite(ts) || closePaise === null) continue;
+    const diff = Math.abs(ts - entryMs);
+    if (diff > barMs) continue;
+    if (ts === entryMs) {
+      exact = { price: round2(closePaise / 100), candle_ts: ts };
+      break;
+    }
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = { price: round2(closePaise / 100), candle_ts: ts };
+    }
+  }
+  return exact || best;
+}
+
+async function fetchBreakoutOptionEntry(env, { symbol, expiryDate, optionType, entry, entryMs, timeframe, optionId }) {
+  const size = normalizeCandleSize(timeframe);
+  const barMs = candleBarMs(size);
+  const cacheKey = `${OPT_ENTRY_KV_PREFIX}${symbol}:${expiryDate || "na"}:${optionType}:${Math.round(entry * 100)}:${entryMs}`;
+  const nowMs = Date.now();
+
+  const l1 = memOptEntry.get(cacheKey);
+  if (l1 && l1.expires_at_ms > nowMs) {
+    return l1;
+  }
+
+  try {
+    const kvCached = await env.SAHI_CACHE.get(cacheKey, "json");
+    if (kvCached && kvCached.expires_at_ms > nowMs) {
+      memOptEntry.set(cacheKey, kvCached);
+      return kvCached;
+    }
+  } catch (_) {}
+
+  const fromMs = entryMs - 15 * 60 * 1000;
+  const toMs = entryMs + barMs + 15 * 60 * 1000;
+  const qs =
+    `instrument_id=${encodeURIComponent(String(optionId))}` +
+    `&size=${encodeURIComponent(size)}` +
+    `&from=${encodeURIComponent(String(fromMs))}` +
+    `&to=${encodeURIComponent(String(toMs))}`;
+
+  try {
+    const payload = await sahiGetJson(env, `${MARKETDATA_CANDLES_PATH}?${qs}`);
+    const candles = payload && Array.isArray(payload.candles) ? payload.candles : [];
+    const hit = pickBreakoutCandlePrice(candles, entryMs, barMs);
+    const result = hit
+      ? {
+          found: true,
+          entry_price: hit.price,
+          candle_ts: hit.candle_ts,
+          size,
+          expires_at_ms: nowMs + OPT_ENTRY_TTL_SEC * 1000,
+        }
+      : {
+          found: false,
+          entry_price: null,
+          candle_ts: null,
+          size,
+          expires_at_ms: nowMs + OPT_ENTRY_MISS_TTL_SEC * 1000,
+        };
+
+    memOptEntry.set(cacheKey, result);
+    const ttlSec = hit ? OPT_ENTRY_TTL_SEC : OPT_ENTRY_MISS_TTL_SEC;
+    try {
+      await env.SAHI_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: ttlSec });
+    } catch (_) {}
+    return result;
+  } catch (err) {
+    // Transient upstream error — do NOT cache as a miss
+    console.error("[sahi-worker] candles lookup failed:", err && err.message ? err.message : String(err));
+    return { found: false, entry_price: null, candle_ts: null, size, transient_error: true };
+  }
+}
+
+function buildMarginCandidateOptions(optionPool, isOpen, entry, refPriceInput, maxTotal = MAX_CANDIDATE_STRIKES) {
+  if (!isOpen || entry === null) {
+    return selectCandidateOptions(optionPool, refPriceInput ?? entry ?? null, maxTotal);
+  }
+  const half = Math.max(4, Math.floor(maxTotal / 2));
+  const aroundEntry = selectCandidateOptions(optionPool, entry, half);
+  const aroundRef = refPriceInput !== null && refPriceInput !== entry
+    ? selectCandidateOptions(optionPool, refPriceInput, maxTotal - half)
+    : selectCandidateOptions(optionPool, entry, maxTotal);
+  const seen = new Set();
+  const merged = [];
+  for (const t of [...aroundEntry, ...aroundRef]) {
+    if (!seen.has(t[0])) {
+      seen.add(t[0]);
+      merged.push(t);
+    }
+  }
+  return merged.sort((a, b) => a[1] - b[1]);
+}
+
 async function handleMargin(request, env) {
   let body;
   try {
@@ -1151,7 +1298,10 @@ async function handleMargin(request, env) {
   const sl = toFiniteNumber(body && body.sl);
   const t1 = toFiniteNumber(body && body.t1);
   const trailSl = toFiniteNumber(body && body.trail_sl);
-  const optionEntryPrice = toFiniteNumber(body && body.option_entry_price);
+  const explicitOptionEntryPrice = toFiniteNumber(body && body.option_entry_price);
+  const entryTimeRaw = body && (body.entry_time ?? body.entry_ts ?? body.entry_date);
+  const entryMs = parseEntryTimeMs(entryTimeRaw);
+  const timeframe = body && body.timeframe ? String(body.timeframe) : "1h";
 
   const contracts = await getContractsForSymbols(env, [symbol]);
   const info = contracts.get(symbol);
@@ -1161,8 +1311,14 @@ async function handleMargin(request, env) {
 
   const optionType = isLong ? "CE" : "PE";
   const optionPool = isLong ? info.calls : info.puts;
-  const strikeRefPrice = refPriceInput ?? entry ?? sl ?? t1 ?? null;
-  const candidateOptions = selectCandidateOptions(optionPool, strikeRefPrice, MAX_CANDIDATE_STRIKES);
+  const fallbackRefPrice = refPriceInput ?? entry ?? sl ?? t1 ?? null;
+  const candidateOptions = buildMarginCandidateOptions(
+    optionPool,
+    isOpen,
+    entry,
+    fallbackRefPrice,
+    MAX_CANDIDATE_STRIKES
+  );
 
   const batchIds = [];
   if (info.spot && info.spot.id) batchIds.push(info.spot.id);
@@ -1216,25 +1372,57 @@ async function handleMargin(request, env) {
   const futuresLtp = futQuote ? futQuote.price : null;
   const futuresPriceSource = futQuote ? futQuote.source : null;
 
-  const atmRefPrice = spotLtp ?? strikeRefPrice ?? futuresLtp;
-  const atmOpt = atmRefPrice !== null ? findNearestAtmOption(optionPool, atmRefPrice) : null;
+  // Two distinct ATM targets:
+  // - breakoutOpt: nearest ATM strike to breakout `entry` (for Open Positions)
+  // - currentOpt:  nearest ATM strike to live `spotLtp` (for Active Radar & prior-series fallback)
+  const currentRefPrice = spotLtp ?? fallbackRefPrice ?? futuresLtp;
+  const currentOpt = currentRefPrice !== null ? findNearestAtmOption(optionPool, currentRefPrice) : null;
+  const breakoutOpt = isOpen && entry !== null ? findNearestAtmOption(optionPool, entry) : currentOpt;
+
+  let selectedOpt = isOpen && entry !== null ? breakoutOpt : currentOpt;
+  let optionEntryPrice = explicitOptionEntryPrice !== null && explicitOptionEntryPrice > 0
+    ? round2(explicitOptionEntryPrice)
+    : null;
+  let optionEntryNote = null;
+
+  if (isOpen && optionEntryPrice === null && entry !== null && entryMs !== null && breakoutOpt && breakoutOpt.id) {
+    const hist = await fetchBreakoutOptionEntry(env, {
+      symbol,
+      expiryDate: info.expiry_date,
+      optionType,
+      entry,
+      entryMs,
+      timeframe,
+      optionId: breakoutOpt.id,
+    });
+    if (hist && hist.found && hist.entry_price !== null && hist.entry_price > 0) {
+      optionEntryPrice = round2(hist.entry_price);
+      selectedOpt = breakoutOpt;
+    } else if (currentOpt) {
+      selectedOpt = currentOpt;
+      optionEntryPrice = null;
+      optionEntryNote = hist && hist.transient_error
+        ? "Historical candle unavailable · showing current ATM"
+        : "Prior-series trade · showing current ATM";
+    }
+  }
 
   let optionLtp = null;
   let optionPriceSource = null;
-  if (atmOpt && atmOpt.id) {
-    if (quoteMap.has(atmOpt.id)) {
-      const optQuote = quoteMap.get(atmOpt.id);
+  if (selectedOpt && selectedOpt.id) {
+    if (quoteMap.has(selectedOpt.id)) {
+      const optQuote = quoteMap.get(selectedOpt.id);
       optionLtp = optQuote.price;
       optionPriceSource = optQuote.source;
-    } else if (!queriedIdSet.has(Number(atmOpt.id))) {
-      // Fallback ONLY when live Spot moved outside the pre-batched strike window
-      const fb = await fetchBatchQuotes(env, [atmOpt.id]);
-      queriedIds.push(Number(atmOpt.id));
+    } else if (!queriedIdSet.has(Number(selectedOpt.id))) {
+      // Fallback ONLY when the selected strike fell outside the pre-batched window
+      const fb = await fetchBatchQuotes(env, [selectedOpt.id]);
+      queriedIds.push(Number(selectedOpt.id));
       for (const [id, qEntry] of fb.prices.entries()) {
         quoteMap.set(id, qEntry);
       }
-      if (fb.prices.has(atmOpt.id)) {
-        const optQuote = fb.prices.get(atmOpt.id);
+      if (fb.prices.has(selectedOpt.id)) {
+        const optQuote = fb.prices.get(selectedOpt.id);
         optionLtp = optQuote.price;
         optionPriceSource = optQuote.source;
       } else if (!debugSummary) {
@@ -1244,12 +1432,17 @@ async function handleMargin(request, env) {
     }
   }
 
-  const lotSize = (info.future && info.future.lot_size) || (atmOpt && atmOpt.lot_size) || info.lot_size || null;
+  const lotSize = (info.future && info.future.lot_size) || (selectedOpt && selectedOpt.lot_size) || info.lot_size || null;
   const dte = info.expiry_date ? computeDte(info.expiry_date) : null;
 
-  // Option Buying payload (strictly NO guessed SL/target option estimates)
-  const optLotSize = (atmOpt && atmOpt.lot_size) || lotSize;
-  const optCapitalReq = optionLtp !== null && optLotSize ? Math.round(optionLtp * optLotSize) : null;
+  // Option Buying payload:
+  // - If real breakout/supplied entry_price exists: Capital = Entry × Lot Size; P&L = (LTP - Entry) × Lot Size
+  // - Else (Active Radar or prior-series fallback): Capital = LTP × Lot Size; Running P&L = null
+  const optLotSize = (selectedOpt && selectedOpt.lot_size) || lotSize;
+  const optCapitalReq = optionEntryPrice !== null && optLotSize
+    ? Math.round(optionEntryPrice * optLotSize)
+    : (optionLtp !== null && optLotSize ? Math.round(optionLtp * optLotSize) : null);
+
   let optRunningPnl = null;
   let optRunningPnlPct = null;
   if (optionEntryPrice !== null && optionEntryPrice > 0 && optionLtp !== null && optLotSize) {
@@ -1257,13 +1450,14 @@ async function handleMargin(request, env) {
     optRunningPnlPct = round2(((optionLtp - optionEntryPrice) / optionEntryPrice) * 100);
   }
 
-  const optionPayload = atmOpt
+  const optionPayload = selectedOpt
     ? {
-        contract_symbol: atmOpt.symbol,
+        contract_symbol: selectedOpt.symbol,
         option_type: optionType,
-        strike: atmOpt.strike,
+        strike: selectedOpt.strike,
         lot_size: optLotSize,
-        entry_price: optionEntryPrice !== null && optionEntryPrice > 0 ? round2(optionEntryPrice) : null,
+        entry_price: optionEntryPrice,
+        entry_note: optionEntryNote,
         ltp: optionLtp,
         price_source: optionPriceSource,
         capital_required: optCapitalReq,
@@ -1272,10 +1466,12 @@ async function handleMargin(request, env) {
       }
     : null;
 
-  // Futures payload (~22% SPAN + ELM estimate)
+  // Futures payload (~22% SPAN + ELM estimate):
+  // - Open Positions anchor contract_value & est_margin strictly to breakout `entry`
+  // - Active Radar uses live Futures LTP (falling back to Spot / entry)
   const futLotSize = (info.future && info.future.lot_size) || lotSize;
-  const futRef = futuresLtp ?? spotLtp ?? entry;
-  const contractValue = futRef !== null && futLotSize ? Math.round(futRef * futLotSize) : null;
+  const futAnchor = isOpen && entry !== null ? entry : (futuresLtp ?? spotLtp ?? entry);
+  const contractValue = futAnchor !== null && futLotSize ? Math.round(futAnchor * futLotSize) : null;
   const estMargin = contractValue !== null ? Math.round(contractValue * FUTURES_MARGIN_RATE) : null;
   const dirSign = isLong ? 1 : -1;
 
@@ -1342,7 +1538,7 @@ async function handleMargin(request, env) {
   const missingAnyPrice =
     spotLtp === null ||
     (info.future && futuresLtp === null) ||
-    (atmOpt && optionLtp === null);
+    (selectedOpt && optionLtp === null);
 
   const responseBody = {
     ok: true,

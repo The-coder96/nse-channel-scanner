@@ -4331,7 +4331,7 @@
             ${optBadge}
           </div>
           <div class="mg-row">
-            <span class="mg-lbl">Contract</span>
+            <span class="mg-lbl">Contract${opt.entry_note ? `<span class="mg-note">${esc(opt.entry_note)}</span>` : ""}</span>
             <span class="mg-val">${esc(opt.contract_symbol || "—")}</span>
           </div>
           <div class="mg-row">
@@ -4343,7 +4343,7 @@
             <span class="mg-val">${opt.entry_price !== null && opt.entry_price !== undefined ? inr(opt.entry_price) : "—"}</span>
           </div>
           <div class="mg-row">
-            <span class="mg-lbl">Capital Required (1 Lot)<span class="mg-note">₹ LTP × Lot Size</span></span>
+            <span class="mg-lbl">Capital Required (1 Lot)<span class="mg-note">${opt.entry_price !== null && opt.entry_price !== undefined ? "₹ Entry × Lot Size" : "₹ LTP × Lot Size"}</span></span>
             <span class="mg-val">${inrWhole(opt.capital_required)}</span>
           </div>
           <div class="mg-row">
@@ -4450,6 +4450,8 @@
         direction: isOpen
           ? (MG.item.direction || (MG.item.side_label === "SHORT" ? "DOWNSIDE" : "UPSIDE"))
           : (MG.item.nearest_edge === "Support" ? "DOWNSIDE" : "UPSIDE"),
+        timeframe: MG.item.timeframe || null,
+        entry_time: isOpen ? (MG.item.entry_ts || MG.item.entry_time || null) : null,
         ref_price: isOpen ? (MG.item.cmp ?? null) : (MG.item.current_price ?? null),
         entry: isOpen ? MG.item.entry_price : null,
         sl: isOpen ? MG.item.sl_price : null,
