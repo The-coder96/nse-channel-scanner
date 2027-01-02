@@ -18,7 +18,7 @@ const TOKEN_KV_KEY = "sahi:access_token:v1";
 const SYM_KV_PREFIX = "sahi:sym:v1:";
 const QUOTES_KV_PREFIX = "sahi:quotes:v2:";
 const MARGIN_LTP_KV_PREFIX = "sahi:margin_q:v2:";
-const OPT_ENTRY_KV_PREFIX = "sahi:opt_entry:v1:";
+const OPT_ENTRY_KV_PREFIX = "sahi:opt_entry:v2:";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1195,6 +1195,26 @@ function pickBreakoutCandlePrice(candles, entryMs, barMs) {
   return exact || best;
 }
 
+function pickFirstAvailableCandle(candles, minTs) {
+  if (!Array.isArray(candles) || !candles.length) return null;
+  let firstWithVol = null;
+  let firstAny = null;
+  for (const c of candles) {
+    if (!Array.isArray(c) || c.length < 5) continue;
+    const ts = Number(c[0]);
+    const closePaise = toPositivePaise(c[4]);
+    const vol = Number(c[5] ?? 0);
+    if (!Number.isFinite(ts) || ts < minTs || closePaise === null) continue;
+    if (!firstAny || ts < firstAny.candle_ts) {
+      firstAny = { price: round2(closePaise / 100), candle_ts: ts };
+    }
+    if (vol > 0 && (!firstWithVol || ts < firstWithVol.candle_ts)) {
+      firstWithVol = { price: round2(closePaise / 100), candle_ts: ts };
+    }
+  }
+  return firstWithVol || firstAny;
+}
+
 async function fetchBreakoutOptionEntry(env, { symbol, expiryDate, optionType, entry, entryMs, timeframe, optionId }) {
   const size = normalizeCandleSize(timeframe);
   const barMs = candleBarMs(size);
@@ -1223,27 +1243,61 @@ async function fetchBreakoutOptionEntry(env, { symbol, expiryDate, optionType, e
     `&to=${encodeURIComponent(String(toMs))}`;
 
   try {
+    // 1. Exact breakout-time candle lookup
     const payload = await sahiGetJson(env, `${MARKETDATA_CANDLES_PATH}?${qs}`);
     const candles = payload && Array.isArray(payload.candles) ? payload.candles : [];
-    const hit = pickBreakoutCandlePrice(candles, entryMs, barMs);
-    const result = hit
-      ? {
+    const exactHit = pickBreakoutCandlePrice(candles, entryMs, barMs);
+
+    let result;
+    let ttlSec;
+
+    if (exactHit) {
+      result = {
+        found: true,
+        entry_price: exactHit.price,
+        entry_note: null,
+        candle_ts: exactHit.candle_ts,
+        size,
+        expires_at_ms: nowMs + OPT_ENTRY_TTL_SEC * 1000,
+      };
+      ttlSec = OPT_ENTRY_TTL_SEC;
+    } else {
+      // 2. Fallback: first available candle of this SAME breakout-strike contract after entry_time
+      const wideToMs = Math.max(entryMs + barMs, nowMs);
+      const wideQs =
+        `instrument_id=${encodeURIComponent(String(optionId))}` +
+        `&size=${encodeURIComponent(size)}` +
+        `&from=${encodeURIComponent(String(entryMs))}` +
+        `&to=${encodeURIComponent(String(wideToMs))}`;
+      const widePayload = await sahiGetJson(env, `${MARKETDATA_CANDLES_PATH}?${wideQs}`);
+      const wideCandles = widePayload && Array.isArray(widePayload.candles) ? widePayload.candles : [];
+      const firstHit = pickFirstAvailableCandle(wideCandles, entryMs);
+
+      if (firstHit) {
+        result = {
           found: true,
-          entry_price: hit.price,
-          candle_ts: hit.candle_ts,
+          entry_price: firstHit.price,
+          entry_note: "Rolled to current expiry · first available candle",
+          candle_ts: firstHit.candle_ts,
           size,
           expires_at_ms: nowMs + OPT_ENTRY_TTL_SEC * 1000,
-        }
-      : {
+        };
+        ttlSec = OPT_ENTRY_TTL_SEC;
+      } else {
+        // 3. Zero historical candles exist at all for this contract -> keep breakout strike, use live LTP
+        result = {
           found: false,
           entry_price: null,
+          entry_note: "Rolled to current expiry · using live LTP",
           candle_ts: null,
           size,
           expires_at_ms: nowMs + OPT_ENTRY_MISS_TTL_SEC * 1000,
         };
+        ttlSec = OPT_ENTRY_MISS_TTL_SEC;
+      }
+    }
 
     memOptEntry.set(cacheKey, result);
-    const ttlSec = hit ? OPT_ENTRY_TTL_SEC : OPT_ENTRY_MISS_TTL_SEC;
     try {
       await env.SAHI_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: ttlSec });
     } catch (_) {}
@@ -1251,28 +1305,21 @@ async function fetchBreakoutOptionEntry(env, { symbol, expiryDate, optionType, e
   } catch (err) {
     // Transient upstream error — do NOT cache as a miss
     console.error("[sahi-worker] candles lookup failed:", err && err.message ? err.message : String(err));
-    return { found: false, entry_price: null, candle_ts: null, size, transient_error: true };
+    return {
+      found: false,
+      entry_price: null,
+      entry_note: "Rolled to current expiry · using live LTP",
+      candle_ts: null,
+      size,
+      transient_error: true,
+    };
   }
 }
 
 function buildMarginCandidateOptions(optionPool, isOpen, entry, refPriceInput, maxTotal = MAX_CANDIDATE_STRIKES) {
-  if (!isOpen || entry === null) {
-    return selectCandidateOptions(optionPool, refPriceInput ?? entry ?? null, maxTotal);
-  }
-  const half = Math.max(4, Math.floor(maxTotal / 2));
-  const aroundEntry = selectCandidateOptions(optionPool, entry, half);
-  const aroundRef = refPriceInput !== null && refPriceInput !== entry
-    ? selectCandidateOptions(optionPool, refPriceInput, maxTotal - half)
-    : selectCandidateOptions(optionPool, entry, maxTotal);
-  const seen = new Set();
-  const merged = [];
-  for (const t of [...aroundEntry, ...aroundRef]) {
-    if (!seen.has(t[0])) {
-      seen.add(t[0]);
-      merged.push(t);
-    }
-  }
-  return merged.sort((a, b) => a[1] - b[1]);
+  // Open Positions always keep the breakout-time strike, so center the full batch around `entry`
+  const pivot = isOpen && entry !== null ? entry : (refPriceInput ?? entry ?? null);
+  return selectCandidateOptions(optionPool, pivot, maxTotal);
 }
 
 async function handleMargin(request, env) {
@@ -1395,15 +1442,13 @@ async function handleMargin(request, env) {
       timeframe,
       optionId: breakoutOpt.id,
     });
+    selectedOpt = breakoutOpt;
     if (hist && hist.found && hist.entry_price !== null && hist.entry_price > 0) {
       optionEntryPrice = round2(hist.entry_price);
-      selectedOpt = breakoutOpt;
-    } else if (currentOpt) {
-      selectedOpt = currentOpt;
+      optionEntryNote = hist.entry_note || null;
+    } else {
       optionEntryPrice = null;
-      optionEntryNote = hist && hist.transient_error
-        ? "Historical candle unavailable · showing current ATM"
-        : "Prior-series trade · showing current ATM";
+      optionEntryNote = (hist && hist.entry_note) || "Rolled to current expiry · using live LTP";
     }
   }
 
