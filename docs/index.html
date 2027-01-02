@@ -4348,7 +4348,7 @@
           </div>
           <div class="mg-row">
             <span class="mg-lbl">Current LTP</span>
-            <span class="mg-val">${inr(opt.ltp)}</span>
+            <span class="mg-val">${inr(opt.ltp)}${opt.ltp_is_intrinsic === true ? `<span style="color:var(--muted);font-weight:500;font-size:0.78em;"> (Intrinsic)</span>` : ""}</span>
           </div>
           <div class="mg-row">
             <span class="mg-lbl">Running P&amp;L</span>

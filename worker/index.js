@@ -1452,12 +1452,12 @@ async function handleMargin(request, env) {
     }
   }
 
-  let optionLtp = null;
+  let rawOptLtp = null;
   let optionPriceSource = null;
   if (selectedOpt && selectedOpt.id) {
     if (quoteMap.has(selectedOpt.id)) {
       const optQuote = quoteMap.get(selectedOpt.id);
-      optionLtp = optQuote.price;
+      rawOptLtp = optQuote.price;
       optionPriceSource = optQuote.source;
     } else if (!queriedIdSet.has(Number(selectedOpt.id))) {
       // Fallback ONLY when the selected strike fell outside the pre-batched window
@@ -1468,12 +1468,27 @@ async function handleMargin(request, env) {
       }
       if (fb.prices.has(selectedOpt.id)) {
         const optQuote = fb.prices.get(selectedOpt.id);
-        optionLtp = optQuote.price;
+        rawOptLtp = optQuote.price;
         optionPriceSource = optQuote.source;
       } else if (!debugSummary) {
         debugSummary = fb.debug;
       }
       await writeMarginLtpCache(env, marginCacheKey, queriedIds, quoteMap, debugSummary, Date.now());
+    }
+  }
+
+  // Intrinsic-value floor for illiquid deep-ITM options with stale or missing LTP
+  let optLtp = rawOptLtp;
+  let ltpIsIntrinsic = false;
+  if (selectedOpt && spotLtp !== null && selectedOpt.strike !== null && selectedOpt.strike !== undefined) {
+    const intrinsic = round2(
+      optionType === "CE"
+        ? Math.max(0, spotLtp - selectedOpt.strike)
+        : Math.max(0, selectedOpt.strike - spotLtp)
+    );
+    if (intrinsic > 0 && (rawOptLtp === null || rawOptLtp < intrinsic)) {
+      optLtp = intrinsic;
+      ltpIsIntrinsic = true;
     }
   }
 
@@ -1486,13 +1501,13 @@ async function handleMargin(request, env) {
   const optLotSize = (selectedOpt && selectedOpt.lot_size) || lotSize;
   const optCapitalReq = optionEntryPrice !== null && optLotSize
     ? Math.round(optionEntryPrice * optLotSize)
-    : (optionLtp !== null && optLotSize ? Math.round(optionLtp * optLotSize) : null);
+    : (optLtp !== null && optLotSize ? Math.round(optLtp * optLotSize) : null);
 
   let optRunningPnl = null;
   let optRunningPnlPct = null;
-  if (optionEntryPrice !== null && optionEntryPrice > 0 && optionLtp !== null && optLotSize) {
-    optRunningPnl = Math.round((optionLtp - optionEntryPrice) * optLotSize);
-    optRunningPnlPct = round2(((optionLtp - optionEntryPrice) / optionEntryPrice) * 100);
+  if (optionEntryPrice !== null && optionEntryPrice > 0 && optLtp !== null && optLotSize) {
+    optRunningPnl = Math.round((optLtp - optionEntryPrice) * optLotSize);
+    optRunningPnlPct = round2(((optLtp - optionEntryPrice) / optionEntryPrice) * 100);
   }
 
   const optionPayload = selectedOpt
@@ -1503,7 +1518,9 @@ async function handleMargin(request, env) {
         lot_size: optLotSize,
         entry_price: optionEntryPrice,
         entry_note: optionEntryNote,
-        ltp: optionLtp,
+        ltp: optLtp,
+        ltp_is_intrinsic: ltpIsIntrinsic,
+        ...(ltpIsIntrinsic ? { raw_ltp: rawOptLtp } : {}),
         price_source: optionPriceSource,
         capital_required: optCapitalReq,
         running_pnl: optRunningPnl,
@@ -1583,7 +1600,7 @@ async function handleMargin(request, env) {
   const missingAnyPrice =
     spotLtp === null ||
     (info.future && futuresLtp === null) ||
-    (selectedOpt && optionLtp === null);
+    (selectedOpt && optLtp === null);
 
   const responseBody = {
     ok: true,
